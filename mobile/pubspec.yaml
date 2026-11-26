@@ -1,0 +1,59 @@
+name: secure_vault
+description: "SecureVault - Mobile Cybersecurity Suite & Zero-Knowledge Password Vault"
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.13.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # ── UI & Icons ──
+  cupertino_icons: ^1.0.8          # iOS-style icons
+  google_fonts: ^6.2.1             # Professional typography from Google Fonts
+  flutter_svg: ^2.0.10+1           # SVG rendering for custom graphics
+
+  # ── State Management ──
+  provider: ^6.1.2                 # Simple, recommended state management
+
+  # ── Navigation ──
+  go_router: ^14.6.0               # Declarative, type-safe routing
+
+  # ── Networking ──
+  dio: ^5.7.0                      # HTTP client with interceptors for JWT refresh
+  connectivity_plus: ^6.1.0        # Network connectivity detection (offline-first)
+
+  # ── Secure Storage & Local Database ──
+  flutter_secure_storage: ^9.2.2   # AES-encrypted key-value store (Android Keystore backed)
+  sqflite: ^2.4.0                  # SQLite database (we'll use this for local vault)
+  path: ^1.9.0                     # File path utilities
+
+  # ── Cryptography ──
+  cryptography: ^2.7.0             # AES-256-GCM, PBKDF2, SHA-256
+  crypto: ^3.0.5                   # SHA-1 for HaveIBeenPwned k-anonymity hash
+  convert: ^3.1.1                  # Base64/hex encoding utilities
+  uuid: ^4.5.1                     # UUID generation for vault item IDs
+
+  # ── Biometrics ──
+  local_auth: ^2.3.0               # Fingerprint / face unlock via BiometricPrompt
+
+  # ── Permissions ──
+  permission_handler: ^11.3.1      # Runtime permission requests (SMS, Wi-Fi, etc.)
+
+  # ── Utilities ──
+  intl: ^0.19.0                    # Date formatting, localization
+  path_provider_android: 2.2.15
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/images/
+    - assets/icons/

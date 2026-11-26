@@ -1,0 +1,558 @@
+// ============================================
+// WifiScreen — Wi-Fi Security Scanner & Rogue AP Auditor
+// Analyzes active Wi-Fi encryption, gateway/DNS integrity,
+// and detects rogue open access points.
+// ============================================
+
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../../core/constants/app_colors.dart';
+import '../models/wifi_network_info.dart';
+import '../providers/wifi_provider.dart';
+
+class WifiScreen extends StatefulWidget {
+  const WifiScreen({super.key});
+
+  @override
+  State<WifiScreen> createState() => _WifiScreenState();
+}
+
+class _WifiScreenState extends State<WifiScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final provider = Provider.of<WifiProvider>(context, listen: false);
+      if (provider.activeWifi == null) {
+        provider.scan();
+      }
+    });
+  }
+
+  Color _getStatusColor(WifiSecurityStatus status) {
+    switch (status) {
+      case WifiSecurityStatus.insecure:
+        return AppColors.danger;
+      case WifiSecurityStatus.vulnerable:
+        return AppColors.warning;
+      case WifiSecurityStatus.secure:
+        return AppColors.safe;
+    }
+  }
+
+  IconData _getSignalIcon(int rssi) {
+    if (rssi >= -60) return Icons.wifi;
+    if (rssi >= -75) return Icons.wifi_2_bar;
+    return Icons.wifi_1_bar;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: AppBar(
+        title: const Text('Wi-Fi Security Scanner'),
+        backgroundColor: AppColors.background,
+        elevation: 0,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Rescan Wi-Fi',
+            onPressed: () {
+              Provider.of<WifiProvider>(context, listen: false).scan();
+            },
+          ),
+        ],
+      ),
+      body: Consumer<WifiProvider>(
+        builder: (context, provider, child) {
+          if (provider.isScanning && provider.activeWifi == null) {
+            return Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: const [
+                  CircularProgressIndicator(color: AppColors.primary),
+                  SizedBox(height: 16),
+                  Text(
+                    'Scanning Wi-Fi Security...',
+                    style: TextStyle(
+                      color: AppColors.textPrimary,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                    ),
+                  ),
+                  SizedBox(height: 6),
+                  Text(
+                    'Auditing encryption, gateway, and rogue AP signals',
+                    style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+                  ),
+                ],
+              ),
+            );
+          }
+
+          final active = provider.activeWifi;
+
+          return RefreshIndicator(
+            onRefresh: () => provider.scan(),
+            color: AppColors.primary,
+            child: SingleChildScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (active != null && active.connected) ...[
+                    // ── Active Connection Card ──
+                    _buildActiveWifiCard(active),
+
+                    const SizedBox(height: 18),
+
+                    // ── Security Diagnostics Checklist ──
+                    _buildDiagnosticsCard(active),
+
+                    const SizedBox(height: 18),
+
+                    // ── Defensive Recommendations ──
+                    _buildRecommendations(active),
+
+                    const SizedBox(height: 22),
+                  ] else if (active != null && !active.connected) ...[
+                    Container(
+                      padding: const EdgeInsets.all(18),
+                      decoration: BoxDecoration(
+                        color: AppColors.surface,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: AppColors.cardBorder),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.wifi_off_rounded, color: AppColors.textSecondary, size: 32),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: const [
+                                Text(
+                                  'No Wi-Fi Network Connected',
+                                  style: TextStyle(
+                                    color: AppColors.textPrimary,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 16,
+                                  ),
+                                ),
+                                SizedBox(height: 4),
+                                Text(
+                                  'Connect this device to a Wi-Fi network to run real-time security diagnostics.',
+                                  style: TextStyle(
+                                    color: AppColors.textSecondary,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 22),
+                  ],
+
+                  // ── Nearby Access Points List ──
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Nearby Access Points',
+                        style: TextStyle(
+                          color: AppColors.textPrimary,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                        ),
+                      ),
+                      Text(
+                        '${provider.nearbyNetworks.length} detected',
+                        style: const TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+
+                  if (provider.nearbyNetworks.isEmpty)
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: AppColors.surface,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppColors.cardBorder),
+                      ),
+                      child: const Center(
+                        child: Text(
+                          'No nearby access points discovered.',
+                          style: TextStyle(color: AppColors.textSecondary),
+                        ),
+                      ),
+                    )
+                  else
+                    ...provider.nearbyNetworks.map(
+                      (ap) => _buildNearbyApCard(ap),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildActiveWifiCard(ActiveWifiNetwork active) {
+    final statusColor = _getStatusColor(active.status);
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: statusColor, width: 1.5),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.15),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(_getSignalIcon(active.rssi), color: statusColor, size: 28),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      active.ssid,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'BSSID: ${active.bssid}',
+                      style: const TextStyle(
+                        color: AppColors.textHint,
+                        fontSize: 11,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.2),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: statusColor),
+                ),
+                child: Text(
+                  active.status.name.toUpperCase(),
+                  style: TextStyle(
+                    color: statusColor,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Divider(color: AppColors.divider),
+          const SizedBox(height: 10),
+
+          // Network Parameters Grid
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              _buildNetworkMetric('Encryption', active.securityType),
+              _buildNetworkMetric('Band', active.band),
+              _buildNetworkMetric('Signal', '${active.rssi} dBm'),
+              _buildNetworkMetric('Link Speed', '${active.linkSpeed} Mbps'),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNetworkMetric(String label, String value) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(color: AppColors.textHint, fontSize: 11),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          value,
+          style: const TextStyle(
+            color: AppColors.textPrimary,
+            fontSize: 12,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDiagnosticsCard(ActiveWifiNetwork active) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Security Diagnostics',
+            style: TextStyle(
+              color: AppColors.textPrimary,
+              fontWeight: FontWeight.bold,
+              fontSize: 15,
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          _buildDiagnosticRow(
+            title: 'Protocol Encryption',
+            subtitle: active.securityType,
+            isPassed: !active.isOpen && !active.securityType.contains('WEP'),
+            warningText: active.isOpen ? 'Open network - Zero encryption' : null,
+          ),
+          _buildDiagnosticRow(
+            title: 'Captive Portal / MitM Trap',
+            subtitle: active.isCaptivePortal
+                ? 'Portal redirect active'
+                : 'Direct Internet connection verified',
+            isPassed: !active.isCaptivePortal,
+            warningText: active.isCaptivePortal ? 'Captive portal can inspect traffic' : null,
+          ),
+          _buildDiagnosticRow(
+            title: 'Gateway IP & Route',
+            subtitle: 'Gateway: ${active.gateway}',
+            isPassed: true,
+          ),
+          _buildDiagnosticRow(
+            title: 'DNS Server Integrity',
+            subtitle: active.dnsServers.isNotEmpty
+                ? 'DNS: ${active.dnsServers.join(", ")}'
+                : 'Default router DNS',
+            isPassed: active.riskFactors.none((rf) => rf.contains('DNS')),
+            warningText: active.riskFactors.firstWhere(
+              (rf) => rf.contains('DNS'),
+              orElse: () => '',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDiagnosticRow({
+    required String title,
+    required String subtitle,
+    required bool isPassed,
+    String? warningText,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            isPassed ? Icons.check_circle : Icons.warning_amber,
+            color: isPassed ? AppColors.safe : AppColors.danger,
+            size: 18,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 11,
+                  ),
+                ),
+                if (warningText != null && warningText.isNotEmpty)
+                  Text(
+                    warningText,
+                    style: const TextStyle(
+                      color: AppColors.danger,
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRecommendations(ActiveWifiNetwork active) {
+    final isRisky = active.status != WifiSecurityStatus.secure;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: isRisky
+            ? AppColors.danger.withValues(alpha: 0.12)
+            : AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isRisky ? AppColors.danger.withValues(alpha: 0.4) : AppColors.cardBorder,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isRisky ? Icons.shield_outlined : Icons.verified_user_outlined,
+                color: isRisky ? AppColors.danger : AppColors.primary,
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                isRisky ? 'Defensive Action Required' : 'Network Security Advice',
+                style: TextStyle(
+                  color: isRisky ? AppColors.danger : AppColors.textPrimary,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 15,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            isRisky
+                ? '• Enable a VPN immediately to encrypt your mobile traffic.\n'
+                  '• Never log into banking apps or provide passwords while on unencrypted or captive networks.\n'
+                  '• Disable "Auto-reconnect" for public hotspots in Android Wi-Fi settings.'
+                : '• Network is secured with strong WPA2/WPA3 authentication.\n'
+                  '• DNS servers are responding properly without redirection anomalies.',
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 12,
+              height: 1.4,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNearbyApCard(NearbyWifiNetwork ap) {
+    final isOpen = ap.isOpen;
+    final apColor = isOpen ? AppColors.danger : AppColors.textSecondary;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: isOpen ? AppColors.danger.withValues(alpha: 0.4) : AppColors.cardBorder,
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(_getSignalIcon(ap.level), color: apColor, size: 22),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  ap.ssid,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                  ),
+                ),
+                Text(
+                  ap.bssid,
+                  style: const TextStyle(
+                    color: AppColors.textHint,
+                    fontSize: 11,
+                    fontFamily: 'monospace',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: isOpen ? AppColors.danger.withValues(alpha: 0.15) : AppColors.surfaceLight,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: isOpen ? AppColors.danger.withValues(alpha: 0.5) : AppColors.cardBorder,
+              ),
+            ),
+            child: Text(
+              ap.security,
+              style: TextStyle(
+                color: isOpen ? AppColors.danger : AppColors.textPrimary,
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+extension _IterableExtension<T> on Iterable<T> {
+  bool none(bool Function(T element) test) {
+    for (final element in this) {
+      if (test(element)) return false;
+    }
+    return true;
+  }
+}

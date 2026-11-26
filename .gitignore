@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Build Outputs
+build/
+dist/
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# Environment & Secrets
+.env
+*.local
+*.pem
+*.key
+
+# Android
+mobile/android/.gradle
+mobile/android/local.properties
+mobile/android/app/release/
+*.keystore
+*.jks
+
+# IDE & OS Files
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db

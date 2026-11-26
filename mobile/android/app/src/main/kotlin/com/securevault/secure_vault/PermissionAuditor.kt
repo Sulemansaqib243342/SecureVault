@@ -1,0 +1,224 @@
+package com.securevault.secure_vault
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.util.Base64
+import java.io.ByteArrayOutputStream
+
+/**
+ * PermissionAuditor — Native Android PackageManager auditor
+ *
+ * Scans all installed packages, extracts requested permissions,
+ * and calculates a cybersecurity risk score based on dangerous permission
+ * combinations (e.g. SMS + Contacts + Internet, Mic + Camera + Background Location).
+ */
+class PermissionAuditor(private val context: Context) {
+
+    // Dangerous permissions categorized for user-friendly UI & heuristic analysis
+    private val dangerousPermissionMap = mapOf(
+        "android.permission.ACCESS_FINE_LOCATION" to "Precise Location",
+        "android.permission.ACCESS_COARSE_LOCATION" to "Approx Location",
+        "android.permission.ACCESS_BACKGROUND_LOCATION" to "Background Location",
+        "android.permission.CAMERA" to "Camera",
+        "android.permission.RECORD_AUDIO" to "Microphone",
+        "android.permission.READ_CONTACTS" to "Read Contacts",
+        "android.permission.WRITE_CONTACTS" to "Modify Contacts",
+        "android.permission.READ_SMS" to "Read SMS (OTPs)",
+        "android.permission.RECEIVE_SMS" to "Receive SMS",
+        "android.permission.SEND_SMS" to "Send SMS",
+        "android.permission.READ_CALL_LOG" to "Call Logs",
+        "android.permission.WRITE_CALL_LOG" to "Modify Call Logs",
+        "android.permission.READ_PHONE_STATE" to "Phone State (IMEI/IMSI)",
+        "android.permission.CALL_PHONE" to "Make Calls",
+        "android.permission.READ_EXTERNAL_STORAGE" to "Storage Access",
+        "android.permission.WRITE_EXTERNAL_STORAGE" to "Storage Write",
+        "android.permission.MANAGE_EXTERNAL_STORAGE" to "All Files Access",
+        "android.permission.READ_MEDIA_IMAGES" to "Photo Library",
+        "android.permission.READ_MEDIA_VIDEO" to "Video Library",
+        "android.permission.READ_MEDIA_AUDIO" to "Audio Library",
+        "android.permission.BODY_SENSORS" to "Body Sensors",
+        "android.permission.SYSTEM_ALERT_WINDOW" to "Draw Over Other Apps",
+        "android.permission.REQUEST_INSTALL_PACKAGES" to "Install Unknown Apps"
+    )
+
+    fun getInstalledApps(): List<Map<String, Any?>> {
+        val pm = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_PERMISSIONS
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_PERMISSIONS
+        }
+
+        val installedPackages: List<PackageInfo> = try {
+            pm.getInstalledPackages(flags)
+        } catch (e: Exception) {
+            emptyList()
+        }
+
+        val resultList = mutableListOf<Map<String, Any?>>()
+
+        for (pkg in installedPackages) {
+            // Ignore SecureVault itself from the auditor list
+            if (pkg.packageName == context.packageName) continue
+
+            val appInfo = pkg.applicationInfo ?: continue
+            val isSystemApp = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+
+            val appName = try {
+                pm.getApplicationLabel(appInfo).toString()
+            } catch (e: Exception) {
+                pkg.packageName
+            }
+
+            val versionName = pkg.versionName ?: "1.0"
+            val requested = pkg.requestedPermissions ?: emptyArray()
+
+            val dangerousList = mutableListOf<String>()
+            val permissionNames = mutableListOf<String>()
+            var hasSms = false
+            var hasContacts = false
+            var hasMic = false
+            var hasCamera = false
+            var hasLocation = false
+            var hasStorage = false
+            var hasInternet = false
+            var hasOverlay = false
+
+            for (perm in requested) {
+                if (perm == "android.permission.INTERNET") {
+                    hasInternet = true
+                }
+                val friendlyName = dangerousPermissionMap[perm]
+                if (friendlyName != null) {
+                    dangerousList.add(perm)
+                    permissionNames.add(friendlyName)
+
+                    if (perm.contains("SMS")) hasSms = true
+                    if (perm.contains("CONTACTS")) hasContacts = true
+                    if (perm.contains("RECORD_AUDIO")) hasMic = true
+                    if (perm.contains("CAMERA")) hasCamera = true
+                    if (perm.contains("LOCATION")) hasLocation = true
+                    if (perm.contains("STORAGE") || perm.contains("MEDIA")) hasStorage = true
+                    if (perm.contains("SYSTEM_ALERT_WINDOW")) hasOverlay = true
+                }
+            }
+
+            // Calculate cybersecurity risk score (0 - 100)
+            var score = dangerousList.size * 10
+            val riskReasons = mutableListOf<String>()
+
+            // Heuristic Rule 1: SMS access (can read 2FA OTP codes)
+            if (hasSms && !isSystemApp) {
+                score += 30
+                riskReasons.add("Can intercept SMS and two-factor authentication (2FA) OTP codes.")
+            }
+
+            // Heuristic Rule 2: Spyware combo (Mic + Camera + Location)
+            if (hasMic && hasCamera && hasLocation && !isSystemApp) {
+                score += 35
+                riskReasons.add("Requests Microphone, Camera, and Location simultaneously (surveillance pattern).")
+            } else if (hasMic && !isSystemApp) {
+                score += 15
+                riskReasons.add("Can record audio via microphone.")
+            } else if (hasCamera && !isSystemApp) {
+                score += 15
+                riskReasons.add("Can capture photos and video.")
+            }
+
+            // Heuristic Rule 3: Data exfiltration combo (Contacts + Internet)
+            if (hasContacts && hasInternet && !isSystemApp) {
+                score += 25
+                riskReasons.add("Can read contact address book and transmit over the Internet.")
+            }
+
+            // Heuristic Rule 4: Screen overlay (Clickjacking / phishing overlay danger)
+            if (hasOverlay && !isSystemApp) {
+                score += 30
+                riskReasons.add("Can draw over other applications (potential clickjacking or fake login screens).")
+            }
+
+            // If system app, reduce risk significantly because it's part of verified ROM
+            if (isSystemApp) {
+                score = (score * 0.3).toInt()
+            }
+
+            score = score.coerceIn(0, 100)
+
+            val riskLevel = when {
+                score >= 70 -> "CRITICAL"
+                score >= 45 -> "HIGH"
+                score >= 20 -> "MEDIUM"
+                else -> "LOW"
+            }
+
+            val iconBase64 = try {
+                val drawable = pm.getApplicationIcon(appInfo)
+                drawableToBase64(drawable)
+            } catch (e: Exception) {
+                ""
+            }
+
+            resultList.add(
+                mapOf(
+                    "appName" to appName,
+                    "packageName" to pkg.packageName,
+                    "versionName" to versionName,
+                    "isSystemApp" to isSystemApp,
+                    "riskScore" to score,
+                    "riskLevel" to riskLevel,
+                    "dangerousPermissions" to permissionNames,
+                    "rawPermissions" to dangerousList,
+                    "riskReasons" to riskReasons,
+                    "iconBase64" to iconBase64
+                )
+            )
+        }
+
+        // Sort by risk score descending (highest risk first)
+        return resultList.sortedByDescending { (it["riskScore"] as? Int) ?: 0 }
+    }
+
+    fun openAppDetails(packageName: String): Boolean {
+        return try {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun drawableToBase64(drawable: Drawable): String {
+        val bitmap = if (drawable is BitmapDrawable && drawable.bitmap != null) {
+            drawable.bitmap
+        } else {
+            val width = if (drawable.intrinsicWidth > 0) drawable.intrinsicWidth else 96
+            val height = if (drawable.intrinsicHeight > 0) drawable.intrinsicHeight else 96
+            val bmp = Bitmap.createBitmap(width.coerceAtMost(96), height.coerceAtMost(96), Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            drawable.setBounds(0, 0, canvas.width, canvas.height)
+            drawable.draw(canvas)
+            bmp
+        }
+
+        val scaled = Bitmap.createScaledBitmap(bitmap, 64, 64, true)
+        val stream = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.PNG, 85, stream)
+        val byteArray = stream.toByteArray()
+        return Base64.encodeToString(byteArray, Base64.NO_WRAP)
+    }
+}

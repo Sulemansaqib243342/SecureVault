@@ -1,0 +1,305 @@
+// ============================================
+// SettingsScreen — App Settings & Preferences
+// WHY: Central location for security preferences (auto-lock timer,
+// clipboard clear time, biometric toggle) and app info.
+// Phase 2: Static layout. Later phases will wire real settings.
+// ============================================
+
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+
+import '../../../core/constants/app_colors.dart';
+import '../../../core/network/api_client.dart';
+import '../../../core/network/api_endpoints.dart';
+import '../../auth/providers/auth_provider.dart';
+import '../../vault/providers/vault_provider.dart';
+
+class SettingsScreen extends StatelessWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: AppBar(title: const Text('Settings')),
+      body: ListView(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        children: [
+          // ── Security Section ──
+          _buildSectionHeader('Security'),
+          _buildSettingsTile(
+            icon: Icons.fingerprint,
+            title: 'Biometric Unlock',
+            subtitle: 'Use fingerprint to unlock vault',
+            trailing: Switch(
+              value: false,
+              onChanged: (val) {}, // Phase 3: Toggle biometric
+              activeThumbColor: AppColors.primary,
+            ),
+          ),
+          _buildSettingsTile(
+            icon: Icons.timer_outlined,
+            title: 'Auto-Lock Timer',
+            subtitle: '5 minutes',
+            onTap: () {},
+          ),
+          _buildSettingsTile(
+            icon: Icons.content_paste_off,
+            title: 'Clipboard Auto-Clear',
+            subtitle: '30 seconds after copying password',
+            onTap: () {},
+          ),
+
+          const Divider(indent: 16, endIndent: 16),
+
+          // ── Data Section ──
+          _buildSectionHeader('Data & Cloud Sync'),
+          Consumer<AuthProvider>(
+            builder: (context, auth, _) {
+              if (auth.isLoggedIn) {
+                return Column(
+                  children: [
+                    _buildSettingsTile(
+                      icon: Icons.account_circle,
+                      title: 'Signed in as',
+                      subtitle: auth.userEmail ?? 'Authenticated User',
+                      trailing: TextButton(
+                        onPressed: () async {
+                          await auth.logout();
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Logged out from cloud sync.')),
+                            );
+                          }
+                        },
+                        child: const Text('Sign Out', style: TextStyle(color: AppColors.cyberRed)),
+                      ),
+                    ),
+                    _buildSettingsTile(
+                      icon: Icons.cloud_sync,
+                      title: 'Sync Now',
+                      subtitle: 'Push local updates & fetch cloud items',
+                      onTap: () async {
+                        final vault = context.read<VaultProvider>();
+                        final res = await vault.syncWithCloud();
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(res.success
+                                  ? 'Synced successfully! (+${res.itemsUploaded} up, +${res.itemsDownloaded} down)'
+                                  : (res.error ?? 'Sync failed')),
+                              backgroundColor: res.success ? AppColors.cyberGreen : AppColors.cyberRed,
+                            ),
+                          );
+                        }
+                      },
+                    ),
+                  ],
+                );
+              } else {
+                return _buildSettingsTile(
+                  icon: Icons.cloud_queue,
+                  title: 'Cloud Sync Account',
+                  subtitle: 'Sign in to enable cross-device zero-knowledge sync',
+                  trailing: ElevatedButton(
+                    onPressed: () => context.push('/login'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.cyberBlue,
+                      foregroundColor: Colors.black,
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    ),
+                    child: const Text('Sign In', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                );
+              }
+            },
+          ),
+          _buildSettingsTile(
+            icon: Icons.download_outlined,
+            title: 'Export Vault',
+            subtitle: 'Export encrypted backup',
+            onTap: () {},
+          ),
+          FutureBuilder<String>(
+            future: ApiClient.instance.getBaseUrl(),
+            builder: (context, snapshot) {
+              final currentUrl = snapshot.data ?? ApiEndpoints.defaultBaseUrl;
+              return _buildSettingsTile(
+                icon: Icons.dns_outlined,
+                title: 'Backend Server URL',
+                subtitle: currentUrl,
+                onTap: () => _showServerUrlDialog(context, currentUrl),
+              );
+            },
+          ),
+
+          const Divider(indent: 16, endIndent: 16),
+
+          // ── App Info Section ──
+          _buildSectionHeader('App'),
+          _buildSettingsTile(
+            icon: Icons.info_outline,
+            title: 'About SecureVault',
+            subtitle: 'Version, developer info, credits',
+            onTap: () => context.go('/settings/about'),
+          ),
+          _buildSettingsTile(
+            icon: Icons.description_outlined,
+            title: 'Privacy Policy',
+            subtitle: 'How we protect your data',
+            onTap: () {},
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Section header label
+  Widget _buildSectionHeader(String title) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+      child: Text(
+        title.toUpperCase(),
+        style: const TextStyle(
+          color: AppColors.primary,
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 1.2,
+        ),
+      ),
+    );
+  }
+
+  /// Reusable settings list tile
+  Widget _buildSettingsTile({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    Widget? trailing,
+    VoidCallback? onTap,
+  }) {
+    return ListTile(
+      leading: Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: AppColors.surfaceLight,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Icon(icon, color: AppColors.textSecondary, size: 22),
+      ),
+      title: Text(
+        title,
+        style: const TextStyle(
+          color: AppColors.textPrimary,
+          fontSize: 15,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+      subtitle: Text(
+        subtitle,
+        style: const TextStyle(color: AppColors.textHint, fontSize: 13),
+      ),
+      trailing: trailing ??
+          (onTap != null
+              ? const Icon(Icons.chevron_right, color: AppColors.textHint)
+              : null),
+      onTap: onTap,
+    );
+  }
+
+  void _showServerUrlDialog(BuildContext context, String currentUrl) {
+    final controller = TextEditingController(text: currentUrl);
+
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return AlertDialog(
+          backgroundColor: AppColors.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text('Backend API Server URL', style: TextStyle(color: Colors.white, fontSize: 18)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Select preset or enter your PC\'s Wi-Fi IP address if testing on a physical phone:',
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () {
+                        controller.text = 'http://10.0.2.2:5050/api/v1';
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.primary,
+                        side: const BorderSide(color: AppColors.primary),
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                      ),
+                      child: const Text('Emulator (10.0.2.2)', style: TextStyle(fontSize: 11)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () {
+                        controller.text = 'http://192.168.100.103:5050/api/v1';
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.cyberBlue,
+                        side: const BorderSide(color: AppColors.cyberBlue),
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                      ),
+                      child: const Text('Real Phone (Wi-Fi)', style: TextStyle(fontSize: 11)),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: controller,
+                style: const TextStyle(color: Colors.white, fontSize: 14),
+                decoration: InputDecoration(
+                  labelText: 'API Base URL',
+                  filled: true,
+                  fillColor: AppColors.background,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel', style: TextStyle(color: AppColors.textSecondary)),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                final newUrl = controller.text.trim();
+                if (newUrl.isNotEmpty) {
+                  final messenger = ScaffoldMessenger.of(context);
+                  Navigator.pop(ctx);
+                  await ApiClient.instance.setBaseUrl(newUrl);
+                  messenger.showSnackBar(
+                    SnackBar(
+                      content: Text('API Server URL updated to: $newUrl'),
+                      backgroundColor: AppColors.cyberGreen,
+                    ),
+                  );
+                }
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.black,
+              ),
+              child: const Text('Save'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
