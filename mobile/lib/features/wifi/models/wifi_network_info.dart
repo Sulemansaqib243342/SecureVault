@@ -71,6 +71,24 @@ class ActiveWifiNetwork {
           (map['riskFactors'] as List<dynamic>?)?.cast<String>() ?? [],
     );
   }
+
+  Map<String, dynamic> toMap() => {
+    'connected': connected,
+    'ssid': ssid,
+    'bssid': bssid,
+    'rssi': rssi,
+    'linkSpeed': linkSpeed,
+    'frequency': frequency,
+    'band': band,
+    'gateway': gateway,
+    'dnsServers': dnsServers,
+    'securityType': securityType,
+    'isOpen': isOpen,
+    'isCaptivePortal': isCaptivePortal,
+    'riskScore': riskScore,
+    'status': status.name.toUpperCase(),
+    'riskFactors': riskFactors,
+  };
 }
 
 class NearbyWifiNetwork {
@@ -100,4 +118,13 @@ class NearbyWifiNetwork {
       isOpen: map['isOpen'] as bool? ?? false,
     );
   }
+
+  Map<String, dynamic> toMap() => {
+    'ssid': ssid,
+    'bssid': bssid,
+    'security': security,
+    'level': level,
+    'frequency': frequency,
+    'isOpen': isOpen,
+  };
 }

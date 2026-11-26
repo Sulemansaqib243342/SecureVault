@@ -4,21 +4,39 @@
 // and provides reactive search and filtering capabilities.
 // ============================================
 
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../models/app_permission_info.dart';
 import '../services/permission_auditor_service.dart';
 
 class PermissionProvider extends ChangeNotifier {
   final PermissionAuditorService _service;
+  final FlutterSecureStorage _storage = const FlutterSecureStorage(
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+  );
 
   PermissionProvider({PermissionAuditorService? service})
-      : _service = service ?? PermissionAuditorService();
+      : _service = service ?? PermissionAuditorService() {
+    _loadCachedApps();
+  }
 
   List<AppPermissionInfo> _apps = [];
   bool _isLoading = false;
   String? _error;
   String _searchQuery = '';
   String _selectedFilter = 'ALL'; // ALL, CRITICAL_HIGH, MEDIUM, LOW, SYSTEM
+
+  Future<void> _loadCachedApps() async {
+    try {
+      final cachedJson = await _storage.read(key: 'cached_audited_apps');
+      if (cachedJson != null && cachedJson.isNotEmpty && _apps.isEmpty) {
+        final List<dynamic> list = jsonDecode(cachedJson);
+        _apps = list.map((item) => AppPermissionInfo.fromMap(item as Map<String, dynamic>)).toList();
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
 
   List<AppPermissionInfo> get apps => _apps;
   bool get isLoading => _isLoading;
@@ -82,6 +100,12 @@ class PermissionProvider extends ChangeNotifier {
     try {
       final results = await _service.getAuditedApps();
       _apps = results;
+      try {
+        await _storage.write(
+          key: 'cached_audited_apps',
+          value: jsonEncode(_apps.map((a) => a.toMap()).toList()),
+        );
+      } catch (_) {}
     } catch (e) {
       _error = 'Failed to audit apps: ${e.toString()}';
     } finally {

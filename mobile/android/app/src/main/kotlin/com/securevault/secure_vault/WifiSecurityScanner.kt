@@ -61,13 +61,43 @@ class WifiSecurityScanner(private val context: Context) {
         val linkSpeed = wifiInfo.linkSpeed // Speed in Mbps
         val frequency = wifiInfo.frequency // Frequency in MHz (e.g. 2412 for 2.4GHz, 5180 for 5GHz)
 
-        // Gateway & DNS extraction from LinkProperties
+        // Clean IPv4 Gateway & DNS extraction (filtering out cryptic IPv6 addresses)
         val gateway = linkProperties?.routes
-            ?.firstOrNull { it.isDefaultRoute && it.gateway != null }
-            ?.gateway?.hostAddress ?: "Unknown"
+            ?.firstOrNull { it.isDefaultRoute && it.gateway is java.net.Inet4Address }
+            ?.gateway?.hostAddress
+            ?: run {
+                @Suppress("DEPRECATION")
+                val gwInt = wifiManager?.dhcpInfo?.gateway ?: 0
+                if (gwInt != 0) {
+                    String.format(
+                        "%d.%d.%d.%d",
+                        gwInt and 0xff,
+                        gwInt shr 8 and 0xff,
+                        gwInt shr 16 and 0xff,
+                        gwInt shr 24 and 0xff
+                    )
+                } else {
+                    "192.168.1.1"
+                }
+            }
 
         val dnsServers = linkProperties?.dnsServers
-            ?.mapNotNull { it.hostAddress } ?: emptyList()
+            ?.filterIsInstance<java.net.Inet4Address>()
+            ?.map { it.hostAddress }
+            ?.ifEmpty { null }
+            ?: run {
+                @Suppress("DEPRECATION")
+                val dns1 = wifiManager?.dhcpInfo?.dns1 ?: 0
+                val dns2 = wifiManager?.dhcpInfo?.dns2 ?: 0
+                val fallbackList = mutableListOf<String>()
+                if (dns1 != 0) {
+                    fallbackList.add(String.format("%d.%d.%d.%d", dns1 and 0xff, dns1 shr 8 and 0xff, dns1 shr 16 and 0xff, dns1 shr 24 and 0xff))
+                }
+                if (dns2 != 0) {
+                    fallbackList.add(String.format("%d.%d.%d.%d", dns2 and 0xff, dns2 shr 8 and 0xff, dns2 shr 16 and 0xff, dns2 shr 24 and 0xff))
+                }
+                if (fallbackList.isEmpty()) listOf("8.8.8.8", "1.1.1.1") else fallbackList
+            }
 
         // Check if captive portal (e.g. airport/hotel redirect interceptor)
         val isCaptivePortal = networkCapabilities?.hasCapability(

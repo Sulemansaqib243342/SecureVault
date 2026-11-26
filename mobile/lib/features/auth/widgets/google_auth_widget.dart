@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/crypto/vault_crypto.dart';
+import '../../vault/providers/vault_provider.dart';
 import '../providers/auth_provider.dart';
 
 /// Crisp multi-colored Google 'G' Logo rendered entirely with Flutter CustomPainter
@@ -308,13 +309,22 @@ Future<void> showGoogleAccountPicker(BuildContext context) async {
 
                             if (context.mounted) {
                               if (success) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text('Welcome! Connected with Google ($email).'),
-                                    backgroundColor: AppColors.cyberGreen,
-                                  ),
+                                // Automatically unlock / establish Zero-Knowledge vault session with Google account
+                                final vault = context.read<VaultProvider>();
+                                await vault.unlockWithGoogleAccount(
+                                  email: email,
+                                  salt: authProvider.userSalt ?? saltHex,
                                 );
-                                context.go('/settings');
+
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Welcome, $email! Vault unlocked with Google.'),
+                                      backgroundColor: AppColors.cyberGreen,
+                                    ),
+                                  );
+                                  context.go('/vault');
+                                }
                               } else {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(

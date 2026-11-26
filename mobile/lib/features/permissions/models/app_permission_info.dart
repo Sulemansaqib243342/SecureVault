@@ -63,4 +63,18 @@ class AppPermissionInfo {
       iconBase64: map['iconBase64'] as String?,
     );
   }
+
+  Map<String, dynamic> toMap() => {
+    'appName': appName,
+    'packageName': packageName,
+    'versionName': versionName,
+    'isSystemApp': isSystemApp,
+    'isVerifiedApp': isVerifiedApp,
+    'riskScore': riskScore,
+    'riskLevel': riskLevel.name.toUpperCase(),
+    'dangerousPermissions': dangerousPermissions,
+    'rawPermissions': rawPermissions,
+    'riskReasons': riskReasons,
+    'iconBase64': iconBase64,
+  };
 }

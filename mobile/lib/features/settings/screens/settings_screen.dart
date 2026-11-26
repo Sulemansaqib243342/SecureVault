@@ -66,6 +66,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
             subtitle: _clipboardClearSeconds == 0 ? 'Disabled' : '$_clipboardClearSeconds seconds',
             onTap: _showClipboardClearDialog,
           ),
+          _buildSettingsTile(
+            icon: Icons.bolt,
+            title: 'Android System Autofill',
+            subtitle: 'Enable SecureVault in phone settings to autofill passwords in other apps',
+            onTap: () async {
+              const MethodChannel('com.securevault.app/permissions').invokeMethod('openAutofillSettings');
+            },
+          ),
 
           const Divider(indent: 16, endIndent: 16),
 

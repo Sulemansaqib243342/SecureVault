@@ -10,6 +10,7 @@
 // ============================================
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/constants/app_colors.dart';
@@ -17,6 +18,46 @@ import '../../../core/utils/password_generator.dart';
 import '../models/vault_item.dart';
 import '../providers/vault_provider.dart';
 import '../widgets/password_generator_sheet.dart';
+
+/// Formatter that automatically adds '/' for MM/YY expiry input
+class _CardExpiryFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    var text = newValue.text.replaceAll('/', '');
+    if (text.length > 4) text = text.substring(0, 4);
+
+    final buffer = StringBuffer();
+    for (int i = 0; i < text.length; i++) {
+      buffer.write(text[i]);
+      if (i == 1 && text.length > 2) buffer.write('/');
+    }
+    final formatted = buffer.toString();
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: formatted.length),
+    );
+  }
+}
+
+/// Formatter that spaces card numbers into 4-digit blocks (XXXX XXXX XXXX XXXX)
+class _CardNumberFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    var text = newValue.text.replaceAll(' ', '');
+    if (text.length > 16) text = text.substring(0, 16);
+
+    final buffer = StringBuffer();
+    for (int i = 0; i < text.length; i++) {
+      buffer.write(text[i]);
+      if ((i + 1) % 4 == 0 && i + 1 != text.length) buffer.write(' ');
+    }
+    final formatted = buffer.toString();
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: formatted.length),
+    );
+  }
+}
 
 class VaultItemEditScreen extends StatefulWidget {
   final VaultItem? itemToEdit; // Null if adding new item
@@ -88,9 +129,44 @@ class _VaultItemEditScreenState extends State<VaultItemEditScreen> {
     final title = _titleController.text.trim();
     if (title.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a title')),
+        const SnackBar(content: Text('Please enter an item title'), backgroundColor: AppColors.danger),
       );
       return;
+    }
+
+    if (_selectedType == VaultItemType.creditCard) {
+      final rawNum = _cardNumberController.text.replaceAll(' ', '');
+      if (rawNum.isNotEmpty && (rawNum.length < 13 || rawNum.length > 19)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Invalid Card Number: Must be between 13 and 16 digits'), backgroundColor: AppColors.danger),
+        );
+        return;
+      }
+
+      final exp = _expiryController.text.trim();
+      if (exp.isNotEmpty) {
+        final expRegex = RegExp(r'^(0[1-9]|1[0-2])\/([0-9]{2})$');
+        if (!expRegex.hasMatch(exp)) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Invalid Expiry Date: Format must be MM/YY (Month 01-12)'), backgroundColor: AppColors.danger),
+          );
+          return;
+        }
+      }
+
+      final cvv = _cvvController.text.trim();
+      if (cvv.isNotEmpty && (cvv.length < 3 || cvv.length > 4)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Invalid CVV: Security code must be 3 or 4 digits'), backgroundColor: AppColors.danger),
+        );
+        return;
+      }
+    } else if (_selectedType == VaultItemType.login) {
+      var url = _urlController.text.trim();
+      if (url.isNotEmpty && !url.startsWith('http://') && !url.startsWith('https://')) {
+        url = 'https://$url';
+        _urlController.text = url;
+      }
     }
 
     setState(() => _isSaving = true);
@@ -305,6 +381,10 @@ class _VaultItemEditScreenState extends State<VaultItemEditScreen> {
         TextField(
           controller: _cardNumberController,
           keyboardType: TextInputType.number,
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            _CardNumberFormatter(),
+          ],
           decoration: const InputDecoration(
             labelText: 'Card Number',
             hintText: '•••• •••• •••• ••••',
@@ -317,6 +397,11 @@ class _VaultItemEditScreenState extends State<VaultItemEditScreen> {
             Expanded(
               child: TextField(
                 controller: _expiryController,
+                keyboardType: TextInputType.number,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  _CardExpiryFormatter(),
+                ],
                 decoration: const InputDecoration(
                   labelText: 'Expiry (MM/YY)',
                   hintText: '12/28',
@@ -329,6 +414,10 @@ class _VaultItemEditScreenState extends State<VaultItemEditScreen> {
                 controller: _cvvController,
                 keyboardType: TextInputType.number,
                 obscureText: true,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(4),
+                ],
                 decoration: const InputDecoration(
                   labelText: 'CVV',
                   hintText: '•••',

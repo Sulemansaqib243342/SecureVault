@@ -219,6 +219,45 @@ class VaultProvider extends ChangeNotifier {
     }
   }
 
+  /// Unlocks or creates the zero-knowledge vault using Google OAuth identity
+  Future<bool> unlockWithGoogleAccount({
+    required String email,
+    required String salt,
+  }) async {
+    try {
+      final googleVaultSecret = 'GOOGLE_OAUTH_VAULT_KEY_${email.trim().toLowerCase()}_$salt';
+
+      // 1. If master password not set yet, set it up using derived google secret
+      if (!_isMasterPasswordSet) {
+        return await setupMasterPassword(googleVaultSecret);
+      }
+
+      // 2. Try unlocking with google secret
+      final unlocked = await unlockWithPassword(googleVaultSecret);
+      if (unlocked) {
+        return true;
+      }
+
+      // 3. Fallback: if biometric master key exists in Keystore, unlock with it
+      final biometricKey = await _storage.read(key: _keyBiometricMasterKey);
+      if (biometricKey != null) {
+        final keyBytes = base64Decode(biometricKey);
+        _masterKey = SecretKey(keyBytes);
+        _isUnlocked = true;
+        _startAutoLockTimer();
+        await _loadAndDecryptItems();
+        notifyListeners();
+        return true;
+      }
+
+      // 4. Otherwise re-setup vault with Google Identity
+      return await setupMasterPassword(googleVaultSecret);
+    } catch (e) {
+      debugPrint('unlockWithGoogleAccount error: $e');
+      return false;
+    }
+  }
+
   /// Enables or disables biometric unlock
   Future<bool> setBiometricsEnabled(bool enabled) async {
     if (enabled) {
