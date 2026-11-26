@@ -223,7 +223,43 @@ Future<void> showGoogleAccountPicker(BuildContext context) async {
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
+              // Quick 1-tap profile chip
+              InkWell(
+                onTap: () {
+                  emailCtrl.text = 'sulemansaqib243342@gmail.com';
+                },
+                borderRadius: BorderRadius.circular(10),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceDark,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppColors.cyberBlue.withValues(alpha: 0.3)),
+                  ),
+                  child: Row(
+                    children: [
+                      const CircleAvatar(
+                        radius: 14,
+                        backgroundColor: AppColors.cyberBlue,
+                        child: Text('S', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 13)),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: const [
+                            Text('Suleman Saqib', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+                            Text('sulemansaqib243342@gmail.com', style: TextStyle(color: AppColors.textSecondary, fontSize: 11)),
+                          ],
+                        ),
+                      ),
+                      const Icon(Icons.touch_app_outlined, size: 16, color: AppColors.cyberBlue),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
               TextFormField(
                 controller: emailCtrl,
                 keyboardType: TextInputType.emailAddress,

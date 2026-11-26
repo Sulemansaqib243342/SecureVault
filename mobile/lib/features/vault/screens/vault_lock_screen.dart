@@ -307,7 +307,19 @@ class _VaultLockScreenState extends State<VaultLockScreen> {
                 if (!isSetupMode) ...[
                   const SizedBox(height: 16),
                   OutlinedButton.icon(
-                    onPressed: () => vault.unlockWithBiometrics(),
+                    onPressed: () async {
+                      final success = await vault.unlockWithBiometrics();
+                      if (!success && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(vault.isBiometricEnabled
+                                ? 'Biometric scan cancelled or not recognized. Use Master Password.'
+                                : 'Biometric unlock is not enabled yet. Unlock with password, then toggle in Settings.'),
+                            backgroundColor: vault.isBiometricEnabled ? AppColors.cyberRed : AppColors.cyberBlue,
+                          ),
+                        );
+                      }
+                    },
                     icon: const Icon(Icons.fingerprint, color: AppColors.primary),
                     label: const Text('Unlock with Biometrics', style: TextStyle(color: AppColors.primary)),
                     style: OutlinedButton.styleFrom(

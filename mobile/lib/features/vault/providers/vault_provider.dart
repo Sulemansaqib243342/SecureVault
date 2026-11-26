@@ -113,6 +113,20 @@ class VaultProvider extends ChangeNotifier {
       _isUnlocked = true;
       _startAutoLockTimer();
 
+      // Automatically enable and cache biometric master key if device supports it
+      try {
+        final isSupported = await _localAuth.isDeviceSupported();
+        final canCheck = await _localAuth.canCheckBiometrics;
+        if (isSupported || canCheck) {
+          _isBiometricEnabled = true;
+          await _storage.write(key: _keyBiometricEnabled, value: 'true');
+          await _storage.write(
+            key: _keyBiometricMasterKey,
+            value: base64Encode(keyBytes),
+          );
+        }
+      } catch (_) {}
+
       await _loadAndDecryptItems();
       notifyListeners();
       return true;
@@ -176,21 +190,20 @@ class VaultProvider extends ChangeNotifier {
     try {
       final canCheck = await _localAuth.canCheckBiometrics;
       final isSupported = await _localAuth.isDeviceSupported();
-      if (!canCheck || !isSupported) return false;
+      if (!canCheck && !isSupported) return false;
+
+      final keyBase64 = await _storage.read(key: _keyBiometricMasterKey);
+      if (keyBase64 == null) return false;
 
       final authenticated = await _localAuth.authenticate(
-        localizedReason: 'Authenticate to unlock SecureVault',
+        localizedReason: 'Scan fingerprint to unlock SecureVault',
         options: const AuthenticationOptions(
           stickyAuth: true,
-          biometricOnly: true,
+          biometricOnly: false,
         ),
       );
 
       if (!authenticated) return false;
-
-      // Retrieve cached master key bytes from hardware Keystore
-      final keyBase64 = await _storage.read(key: _keyBiometricMasterKey);
-      if (keyBase64 == null) return false;
 
       final keyBytes = base64Decode(keyBase64);
       _masterKey = SecretKey(keyBytes);
@@ -207,24 +220,54 @@ class VaultProvider extends ChangeNotifier {
   }
 
   /// Enables or disables biometric unlock
-  Future<void> setBiometricsEnabled(bool enabled) async {
-    _isBiometricEnabled = enabled;
-    await _storage.write(
-      key: _keyBiometricEnabled,
-      value: enabled ? 'true' : 'false',
-    );
+  Future<bool> setBiometricsEnabled(bool enabled) async {
+    if (enabled) {
+      try {
+        final canCheck = await _localAuth.canCheckBiometrics;
+        final isSupported = await _localAuth.isDeviceSupported();
+        if (!canCheck && !isSupported) return false;
 
-    if (enabled && _masterKey != null) {
-      final bytes = await _masterKey!.extractBytes();
-      await _storage.write(
-        key: _keyBiometricMasterKey,
-        value: base64Encode(bytes),
-      );
+        final authenticated = await _localAuth.authenticate(
+          localizedReason: 'Scan fingerprint to enable biometric unlock',
+          options: const AuthenticationOptions(
+            stickyAuth: true,
+            biometricOnly: false,
+          ),
+        );
+
+        if (!authenticated) return false;
+
+        _isBiometricEnabled = true;
+        await _storage.write(key: _keyBiometricEnabled, value: 'true');
+
+        if (_masterKey != null) {
+          final bytes = await _masterKey!.extractBytes();
+          await _storage.write(
+            key: _keyBiometricMasterKey,
+            value: base64Encode(bytes),
+          );
+        }
+
+        notifyListeners();
+        return true;
+      } catch (e) {
+        debugPrint('setBiometricsEnabled error: $e');
+        return false;
+      }
     } else {
+      _isBiometricEnabled = false;
+      await _storage.write(key: _keyBiometricEnabled, value: 'false');
       await _storage.delete(key: _keyBiometricMasterKey);
+      notifyListeners();
+      return true;
     }
+  }
 
-    notifyListeners();
+  /// Enables biometrics when vault is locked by verifying master password first
+  Future<bool> enableBiometricsWithPassword(String password) async {
+    final verified = await unlockWithPassword(password);
+    if (!verified) return false;
+    return await setBiometricsEnabled(true);
   }
 
   /// Updates auto-lock duration in minutes

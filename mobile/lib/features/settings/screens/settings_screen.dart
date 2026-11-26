@@ -28,15 +28,23 @@ class SettingsScreen extends StatelessWidget {
         children: [
           // ── Security Section ──
           _buildSectionHeader('Security'),
-          _buildSettingsTile(
-            icon: Icons.fingerprint,
-            title: 'Biometric Unlock',
-            subtitle: 'Use fingerprint to unlock vault',
-            trailing: Switch(
-              value: false,
-              onChanged: (val) {}, // Phase 3: Toggle biometric
-              activeThumbColor: AppColors.primary,
-            ),
+          Consumer<VaultProvider>(
+            builder: (context, vault, _) {
+              return _buildSettingsTile(
+                icon: Icons.fingerprint,
+                title: 'Biometric Unlock',
+                subtitle: vault.isBiometricEnabled
+                    ? 'Fingerprint unlock enabled'
+                    : 'Use fingerprint to unlock vault',
+                trailing: Switch(
+                  value: vault.isBiometricEnabled,
+                  activeThumbColor: AppColors.primary,
+                  onChanged: (val) async {
+                    await _handleBiometricToggle(context, vault, val);
+                  },
+                ),
+              );
+            },
           ),
           _buildSettingsTile(
             icon: Icons.timer_outlined,
@@ -205,6 +213,125 @@ class SettingsScreen extends StatelessWidget {
               ? const Icon(Icons.chevron_right, color: AppColors.textHint)
               : null),
       onTap: onTap,
+    );
+  }
+
+  Future<void> _handleBiometricToggle(
+    BuildContext context,
+    VaultProvider vault,
+    bool enable,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    if (!vault.isMasterPasswordSet) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Please set up your Master Password in the Vault first.'),
+          backgroundColor: AppColors.cyberBlue,
+        ),
+      );
+      return;
+    }
+
+    if (enable) {
+      if (vault.isUnlocked) {
+        final success = await vault.setBiometricsEnabled(true);
+        if (success) {
+          messenger.showSnackBar(
+            const SnackBar(
+              content: Text('Biometric unlock enabled successfully!'),
+              backgroundColor: AppColors.cyberGreen,
+            ),
+          );
+        } else {
+          messenger.showSnackBar(
+            const SnackBar(
+              content: Text('Fingerprint verification cancelled or not configured on this device.'),
+              backgroundColor: AppColors.cyberRed,
+            ),
+          );
+        }
+      } else {
+        // Vault is locked: prompt master password to derive key and enable
+        _showEnableBiometricsPasswordDialog(context, vault);
+      }
+    } else {
+      await vault.setBiometricsEnabled(false);
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Biometric unlock disabled.'),
+        ),
+      );
+    }
+  }
+
+  void _showEnableBiometricsPasswordDialog(BuildContext context, VaultProvider vault) {
+    final pwdController = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return AlertDialog(
+          backgroundColor: AppColors.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text('Verify Master Password', style: TextStyle(color: Colors.white, fontSize: 18)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Enter your master password to authorize and configure biometric unlock:',
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: pwdController,
+                obscureText: true,
+                style: const TextStyle(color: Colors.white),
+                decoration: InputDecoration(
+                  labelText: 'Master Password',
+                  filled: true,
+                  fillColor: AppColors.background,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel', style: TextStyle(color: AppColors.textSecondary)),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                final pwd = pwdController.text;
+                if (pwd.isEmpty) return;
+                final messenger = ScaffoldMessenger.of(context);
+                Navigator.pop(ctx);
+                final success = await vault.enableBiometricsWithPassword(pwd);
+                if (success) {
+                  messenger.showSnackBar(
+                    const SnackBar(
+                      content: Text('Biometric unlock enabled!'),
+                      backgroundColor: AppColors.cyberGreen,
+                    ),
+                  );
+                } else {
+                  messenger.showSnackBar(
+                    const SnackBar(
+                      content: Text('Incorrect password or biometrics cancelled.'),
+                      backgroundColor: AppColors.cyberRed,
+                    ),
+                  );
+                }
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.black,
+              ),
+              child: const Text('Enable'),
+            ),
+          ],
+        );
+      },
     );
   }
 

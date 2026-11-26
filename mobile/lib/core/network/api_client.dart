@@ -46,6 +46,29 @@ class ApiClient {
           return handler.next(options);
         },
         onError: (DioException error, handler) async {
+          // Automatic physical phone fallback if 10.0.2.2 (emulator IP) fails:
+          if ((error.type == DioExceptionType.connectionError ||
+                  error.type == DioExceptionType.connectionTimeout) &&
+              error.requestOptions.baseUrl.contains('10.0.2.2')) {
+            const fallbackUrl = 'http://192.168.100.103:5050/api/v1';
+            await _storage.write(key: _keyBaseUrl, value: fallbackUrl);
+            _dio.options.baseUrl = fallbackUrl;
+            error.requestOptions.baseUrl = fallbackUrl;
+
+            try {
+              final response = await _dio.request(
+                error.requestOptions.path,
+                data: error.requestOptions.data,
+                queryParameters: error.requestOptions.queryParameters,
+                options: Options(
+                  method: error.requestOptions.method,
+                  headers: error.requestOptions.headers,
+                ),
+              );
+              return handler.resolve(response);
+            } catch (_) {}
+          }
+
           if (error.response?.statusCode == 401 && !_isRefreshing) {
             final refreshed = await _refreshToken();
             if (refreshed) {
