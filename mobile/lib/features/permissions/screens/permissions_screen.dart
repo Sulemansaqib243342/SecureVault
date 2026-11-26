@@ -402,22 +402,47 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
               ),
             ),
             const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: riskColor.withValues(alpha: 0.2),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: riskColor.withValues(alpha: 0.5)),
-              ),
-              child: Text(
-                app.riskLevel.name.toUpperCase(),
-                style: TextStyle(
-                  color: riskColor,
-                  fontSize: 10,
-                  fontWeight: FontWeight.bold,
+            if (app.isVerifiedApp)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: AppColors.cyberGreen.withValues(alpha: 0.2),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: AppColors.cyberGreen.withValues(alpha: 0.6)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: const [
+                    Icon(Icons.verified, size: 10, color: AppColors.cyberGreen),
+                    SizedBox(width: 3),
+                    Text(
+                      'VERIFIED',
+                      style: TextStyle(
+                        color: AppColors.cyberGreen,
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: riskColor.withValues(alpha: 0.2),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: riskColor.withValues(alpha: 0.5)),
+                ),
+                child: Text(
+                  app.riskLevel.name.toUpperCase(),
+                  style: TextStyle(
+                    color: riskColor,
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
-            ),
           ],
         ),
         subtitle: Column(

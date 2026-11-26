@@ -15,6 +15,7 @@ class AppPermissionInfo {
   final String packageName;
   final String versionName;
   final bool isSystemApp;
+  final bool isVerifiedApp;
   final int riskScore; // 0 - 100
   final AppRiskLevel riskLevel;
   final List<String> dangerousPermissions;
@@ -27,6 +28,7 @@ class AppPermissionInfo {
     required this.packageName,
     required this.versionName,
     required this.isSystemApp,
+    this.isVerifiedApp = false,
     required this.riskScore,
     required this.riskLevel,
     required this.dangerousPermissions,
@@ -49,6 +51,7 @@ class AppPermissionInfo {
       packageName: map['packageName'] as String? ?? '',
       versionName: map['versionName'] as String? ?? '1.0',
       isSystemApp: map['isSystemApp'] as bool? ?? false,
+      isVerifiedApp: map['isVerifiedApp'] as bool? ?? false,
       riskScore: (map['riskScore'] as num?)?.toInt() ?? 0,
       riskLevel: riskLevel,
       dangerousPermissions:

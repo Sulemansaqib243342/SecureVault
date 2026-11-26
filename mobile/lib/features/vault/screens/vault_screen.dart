@@ -303,21 +303,29 @@ class _VaultScreenState extends State<VaultScreen> {
           overflow: TextOverflow.ellipsis,
         ),
         trailing: item.type == VaultItemType.login && item.decryptedData?.password != null
-            ? IconButton(
-                icon: const Icon(Icons.copy, size: 20, color: AppColors.textSecondary),
-                tooltip: 'Copy password (auto-clears in 30s)',
-                onPressed: () {
-                  ClipboardManager.copyWithAutoClear(
-                    item.decryptedData!.password!,
-                    timeoutSeconds: 30,
-                  );
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Password copied! Clipboard auto-clears in 30s.'),
-                      duration: Duration(seconds: 2),
-                    ),
-                  );
-                },
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.bolt, size: 22, color: AppColors.cyberBlue),
+                    tooltip: '1-Tap Autofill Helper',
+                    onPressed: () {
+                      final pwd = item.decryptedData!.password!;
+                      final user = item.decryptedData!.username;
+                      ClipboardManager.copyWithAutoClear(pwd, timeoutSeconds: 30);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(user != null && user.isNotEmpty
+                              ? '${item.title} credentials ready! Password copied.'
+                              : '${item.title} password copied!'),
+                          backgroundColor: AppColors.cyberGreen,
+                          duration: const Duration(seconds: 3),
+                        ),
+                      );
+                    },
+                  ),
+                  const Icon(Icons.chevron_right, color: AppColors.textHint, size: 18),
+                ],
               )
             : const Icon(Icons.chevron_right, color: AppColors.textHint),
         onTap: () {

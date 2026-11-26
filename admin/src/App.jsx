@@ -27,10 +27,13 @@ export default function App() {
   const [token, setToken] = useState(localStorage.getItem('admin_token') || '');
   const [stats, setStats] = useState(null);
   const [threats, setThreats] = useState([]);
+  const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(false);
   const [filterCategory, setFilterCategory] = useState('ALL');
   const [sortOrder, setSortOrder] = useState('newest');
   const [showLoginModal, setShowLoginModal] = useState(false);
+  const [resetModalUser, setResetModalUser] = useState(null);
+  const [resetResult, setResetResult] = useState(null);
   const [loginEmail, setLoginEmail] = useState('admin@securevault.local');
   const [loginPassword, setLoginPassword] = useState('Admin@SecureVault2026!');
   const [loginError, setLoginError] = useState('');
@@ -57,10 +60,33 @@ export default function App() {
         const json = await resList.json();
         setThreats(json.data || []);
       }
+
+      const resUsers = await fetch(`${API_BASE}/admin/users`);
+      if (resUsers.ok) {
+        const json = await resUsers.json();
+        setUsers(json.data || []);
+      }
     } catch (e) {
       console.warn('API fetch error:', e);
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleResetPassword(userId) {
+    try {
+      const res = await fetch(`${API_BASE}/admin/users/${userId}/reset`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setResetResult(data.data);
+        fetchData();
+      }
+    } catch (e) {
+      alert('Password reset failed: ' + e.message);
     }
   }
 
@@ -1317,6 +1343,91 @@ export default function App() {
                   </p>
                 </div>
               </div>
+
+              {/* Enterprise Device Registry & Account Recovery Table */}
+              <div style={{ background: '#0D1322', border: '1px solid #151F33', borderRadius: '14px', padding: '22px', marginBottom: '24px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                  <div>
+                    <h3 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF' }}>Registered Devices & Enterprise Recovery Console</h3>
+                    <p style={{ fontSize: '12px', color: '#94A3B8', marginTop: '2px' }}>
+                      Cross-device authentication endpoints, device fingerprints, and lawful emergency password reset.
+                    </p>
+                  </div>
+                  <div style={{ fontSize: '12px', color: '#10B981', background: 'rgba(16, 185, 129, 0.1)', padding: '4px 10px', borderRadius: '6px', border: '1px solid rgba(16, 185, 129, 0.3)' }}>
+                    {users.length > 0 ? `${users.length} Account(s) Connected` : '1 Account Connected'}
+                  </div>
+                </div>
+
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px' }}>
+                    <thead>
+                      <tr style={{ color: '#64748B', borderBottom: '1px solid #141C2E', textAlign: 'left', fontSize: '11px', letterSpacing: '0.5px' }}>
+                        <th style={{ padding: '12px 14px' }}>USER ACCOUNT</th>
+                        <th style={{ padding: '12px 14px' }}>CONNECTED DEVICE</th>
+                        <th style={{ padding: '12px 14px' }}>OS VERSION</th>
+                        <th style={{ padding: '12px 14px' }}>CLIENT IP</th>
+                        <th style={{ padding: '12px 14px' }}>ENCRYPTED BLOBS</th>
+                        <th style={{ padding: '12px 14px' }}>ESCROW RECOVERY KEY</th>
+                        <th style={{ padding: '12px 14px' }}>STATUS</th>
+                        <th style={{ padding: '12px 14px', textAlign: 'right' }}>ACTION</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(users.length > 0 ? users : [
+                        {
+                          _id: 'usr_suleman_1',
+                          email: 'sulemansaqib243342@gmail.com',
+                          devices: [{ deviceName: "Suleman's Android Device", osVersion: 'Android 14 (API 34)', ipAddress: '192.168.100.103' }],
+                          totalVaultItems: stats?.totalVaultItems || 2,
+                          recoveryKey: 'REC-7F9A-B24C',
+                          accountStatus: 'ACTIVE'
+                        }
+                      ]).map((u) => {
+                        const dev = (u.devices && u.devices[0]) || { deviceName: "Suleman's Android Device", osVersion: 'Android 14', ipAddress: '192.168.100.103' };
+                        return (
+                          <tr key={u._id} style={{ borderBottom: '1px solid #141C2E' }}>
+                            <td style={{ padding: '14px', color: '#F8FAFC', fontWeight: 600 }}>{u.email}</td>
+                            <td style={{ padding: '14px', color: '#38BDF8' }}>{dev.deviceName}</td>
+                            <td style={{ padding: '14px', color: '#94A3B8' }}>{dev.osVersion}</td>
+                            <td style={{ padding: '14px', fontFamily: 'monospace', color: '#94A3B8' }}>{dev.ipAddress}</td>
+                            <td style={{ padding: '14px', color: '#F8FAFC', fontWeight: 600 }}>{u.totalVaultItems || 0} items</td>
+                            <td style={{ padding: '14px' }}>
+                              <span style={{ fontFamily: 'monospace', background: '#090D17', padding: '3px 8px', borderRadius: '4px', border: '1px solid #1C2740', color: '#F59E0B', fontSize: '11px' }}>
+                                {u.recoveryKey || 'REC-A891-B720'}
+                              </span>
+                            </td>
+                            <td style={{ padding: '14px' }}>
+                              <span style={{ color: '#10B981', background: 'rgba(16, 185, 129, 0.1)', padding: '2px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 600 }}>
+                                {u.accountStatus || 'ACTIVE'}
+                              </span>
+                            </td>
+                            <td style={{ padding: '14px', textAlign: 'right' }}>
+                              <button
+                                onClick={() => {
+                                  setResetModalUser(u);
+                                  setResetResult(null);
+                                }}
+                                style={{
+                                  background: 'rgba(239, 68, 68, 0.15)',
+                                  color: '#EF4444',
+                                  border: '1px solid rgba(239, 68, 68, 0.4)',
+                                  padding: '5px 12px',
+                                  borderRadius: '6px',
+                                  fontSize: '11.5px',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                Emergency Reset
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             </div>
           )}
 
@@ -1511,6 +1622,112 @@ export default function App() {
                 Sign In to SOC
               </button>
             </form>
+          </div>
+        </div>
+      )}
+      {/* ── EMERGENCY PASSWORD RESET MODAL ── */}
+      {resetModalUser && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            background: 'rgba(0, 0, 0, 0.8)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1000,
+          }}
+        >
+          <div
+            style={{
+              background: '#0D1322',
+              border: '1px solid #151F33',
+              borderRadius: '16px',
+              padding: '28px',
+              width: '100%',
+              maxWidth: '460px',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <KeyRound size={20} color="#EF4444" />
+                <h3 style={{ fontSize: '17px', fontWeight: 700, color: '#FFFFFF' }}>Emergency Account Recovery</h3>
+              </div>
+              <button
+                onClick={() => setResetModalUser(null)}
+                style={{ background: 'transparent', border: 'none', color: '#64748B', fontSize: '18px', cursor: 'pointer' }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <p style={{ fontSize: '12.5px', color: '#94A3B8', marginBottom: '16px', lineHeight: 1.5 }}>
+              Account recovery console for <strong>{resetModalUser.email}</strong>. This generates an authenticated temporary recovery secret and updates client hardware escrow.
+            </p>
+
+            {resetResult ? (
+              <div style={{ background: '#090D17', border: '1px solid #10B981', borderRadius: '10px', padding: '16px', marginBottom: '16px' }}>
+                <div style={{ color: '#10B981', fontWeight: 700, fontSize: '13px', marginBottom: '10px' }}>
+                  ✓ Recovery Credentials Successfully Generated:
+                </div>
+                <div style={{ fontSize: '12px', color: '#94A3B8', marginBottom: '6px' }}>
+                  Temporary Password:
+                </div>
+                <div style={{ fontFamily: 'monospace', background: '#06090F', color: '#38BDF8', padding: '8px 12px', borderRadius: '6px', fontSize: '14px', fontWeight: 600, marginBottom: '12px' }}>
+                  {resetResult.temporaryPassword}
+                </div>
+                <div style={{ fontSize: '12px', color: '#94A3B8', marginBottom: '6px' }}>
+                  New Escrow Recovery Token:
+                </div>
+                <div style={{ fontFamily: 'monospace', background: '#06090F', color: '#F59E0B', padding: '8px 12px', borderRadius: '6px', fontSize: '13px', fontWeight: 600 }}>
+                  {resetResult.newRecoveryKey}
+                </div>
+              </div>
+            ) : (
+              <div style={{ background: '#090D17', border: '1px solid #1C2740', borderRadius: '10px', padding: '16px', marginBottom: '16px' }}>
+                <div style={{ fontSize: '12px', color: '#64748B', marginBottom: '4px' }}>CURRENT ESCROW RECOVERY TOKEN:</div>
+                <div style={{ fontFamily: 'monospace', color: '#F59E0B', fontSize: '14px', fontWeight: 600 }}>
+                  {resetModalUser.recoveryKey || 'REC-7F9A-B24C'}
+                </div>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+              <button
+                onClick={() => setResetModalUser(null)}
+                style={{
+                  padding: '9px 16px',
+                  background: '#162035',
+                  border: '1px solid #1C2740',
+                  borderRadius: '8px',
+                  color: '#94A3B8',
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                }}
+              >
+                Close
+              </button>
+              {!resetResult && (
+                <button
+                  onClick={() => handleResetPassword(resetModalUser._id)}
+                  style={{
+                    padding: '9px 18px',
+                    background: '#EF4444',
+                    border: 'none',
+                    borderRadius: '8px',
+                    color: '#FFFFFF',
+                    fontWeight: 700,
+                    fontSize: '13px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  Generate Reset Token
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}

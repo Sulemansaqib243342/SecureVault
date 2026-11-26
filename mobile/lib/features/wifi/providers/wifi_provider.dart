@@ -4,6 +4,7 @@
 // ============================================
 
 import 'package:flutter/foundation.dart';
+import 'package:permission_handler/permission_handler.dart';
 import '../models/wifi_network_info.dart';
 import '../services/wifi_scanner_service.dart';
 
@@ -30,6 +31,11 @@ class WifiProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
+      // Request Location permission required by Android OS for Wi-Fi AP scanning
+      try {
+        await Permission.location.request();
+      } catch (_) {}
+
       final active = await _service.getActiveWifi();
       final nearby = await _service.getNearbyNetworks();
 

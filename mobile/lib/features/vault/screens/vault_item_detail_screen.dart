@@ -73,6 +73,104 @@ class _VaultItemDetailScreenState extends State<VaultItemDetailScreen> {
     );
   }
 
+  void _showAutofillSheet(VaultItem currentItem) {
+    final data = currentItem.decryptedData;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.bolt, color: AppColors.cyberBlue, size: 24),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Autofill Assistant: ${currentItem.title}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Instant 1-tap credentials helper for pasting into apps & websites (e.g. NADRA, Banking, Chrome).',
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+              ),
+              const SizedBox(height: 18),
+              if (data?.username != null && data!.username!.isNotEmpty)
+                ElevatedButton.icon(
+                  icon: const Icon(Icons.person, color: Colors.black),
+                  label: Text('Copy Username: ${data.username}'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.cyberBlue,
+                    foregroundColor: Colors.black,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _copyToClipboard('Username', data.username);
+                  },
+                ),
+              const SizedBox(height: 10),
+              if (data?.password != null && data!.password!.isNotEmpty)
+                ElevatedButton.icon(
+                  icon: const Icon(Icons.key, color: Colors.black),
+                  label: const Text('Copy Password (Auto-clears in 30s)'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.cyberGreen,
+                    foregroundColor: Colors.black,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _copyToClipboard('Password', data.password);
+                  },
+                ),
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.backgroundDark,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.cardBorder),
+                ),
+                child: Row(
+                  children: const [
+                    Icon(Icons.info_outline, size: 18, color: AppColors.textHint),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Tip: Android system Autofill service can be set in Phone Settings > System > Autofill > SecureVault.',
+                        style: TextStyle(color: AppColors.textSecondary, fontSize: 11),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final vault = context.watch<VaultProvider>();
@@ -112,21 +210,40 @@ class _VaultItemDetailScreenState extends State<VaultItemDetailScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Item Type Badge
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: AppColors.primary.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                currentItem.type.label,
-                style: const TextStyle(
-                  color: AppColors.primary,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 12,
+            // Item Type Badge & Quick Autofill Row
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    currentItem.type.label,
+                    style: const TextStyle(
+                      color: AppColors.primary,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12,
+                    ),
+                  ),
                 ),
-              ),
+                if (currentItem.type == VaultItemType.login)
+                  ElevatedButton.icon(
+                    onPressed: () => _showAutofillSheet(currentItem),
+                    icon: const Icon(Icons.bolt, size: 16, color: Colors.black),
+                    label: const Text('Autofill Assistant', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.cyberBlue,
+                      foregroundColor: Colors.black,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(height: 20),
 

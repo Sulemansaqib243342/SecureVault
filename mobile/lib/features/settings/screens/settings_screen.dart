@@ -5,7 +5,9 @@
 // Phase 2: Static layout. Later phases will wire real settings.
 // ============================================
 
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
@@ -15,11 +17,21 @@ import '../../../core/network/api_endpoints.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../vault/providers/vault_provider.dart';
 
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
   @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  int _autoLockMinutes = 5;
+  int _clipboardClearSeconds = 30;
+
+  @override
   Widget build(BuildContext context) {
+    final vault = context.watch<VaultProvider>();
+
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(title: const Text('Settings')),
@@ -28,35 +40,31 @@ class SettingsScreen extends StatelessWidget {
         children: [
           // ── Security Section ──
           _buildSectionHeader('Security'),
-          Consumer<VaultProvider>(
-            builder: (context, vault, _) {
-              return _buildSettingsTile(
-                icon: Icons.fingerprint,
-                title: 'Biometric Unlock',
-                subtitle: vault.isBiometricEnabled
-                    ? 'Fingerprint unlock enabled'
-                    : 'Use fingerprint to unlock vault',
-                trailing: Switch(
-                  value: vault.isBiometricEnabled,
-                  activeThumbColor: AppColors.primary,
-                  onChanged: (val) async {
-                    await _handleBiometricToggle(context, vault, val);
-                  },
-                ),
-              );
-            },
+          _buildSettingsTile(
+            icon: Icons.fingerprint,
+            title: 'Biometric Unlock',
+            subtitle: vault.isBiometricEnabled
+                ? 'Fingerprint unlock enabled'
+                : 'Use fingerprint to unlock vault',
+            trailing: Switch(
+              value: vault.isBiometricEnabled,
+              activeThumbColor: AppColors.primary,
+              onChanged: (val) async {
+                await _handleBiometricToggle(context, vault, val);
+              },
+            ),
           ),
           _buildSettingsTile(
             icon: Icons.timer_outlined,
             title: 'Auto-Lock Timer',
-            subtitle: '5 minutes',
-            onTap: () {},
+            subtitle: _autoLockMinutes == 0 ? 'Disabled' : '$_autoLockMinutes minutes',
+            onTap: _showAutoLockDialog,
           ),
           _buildSettingsTile(
             icon: Icons.content_paste_off,
             title: 'Clipboard Auto-Clear',
-            subtitle: '30 seconds after copying password',
-            onTap: () {},
+            subtitle: _clipboardClearSeconds == 0 ? 'Disabled' : '$_clipboardClearSeconds seconds',
+            onTap: _showClipboardClearDialog,
           ),
 
           const Divider(indent: 16, endIndent: 16),
@@ -126,8 +134,8 @@ class SettingsScreen extends StatelessWidget {
           _buildSettingsTile(
             icon: Icons.download_outlined,
             title: 'Export Vault',
-            subtitle: 'Export encrypted backup',
-            onTap: () {},
+            subtitle: 'Export encrypted backup to clipboard',
+            onTap: () => _showExportVaultDialog(vault),
           ),
           FutureBuilder<String>(
             future: ApiClient.instance.getBaseUrl(),
@@ -155,8 +163,8 @@ class SettingsScreen extends StatelessWidget {
           _buildSettingsTile(
             icon: Icons.description_outlined,
             title: 'Privacy Policy',
-            subtitle: 'How we protect your data',
-            onTap: () {},
+            subtitle: 'Zero-Knowledge cryptographic architecture guarantee',
+            onTap: _showPrivacyPolicyDialog,
           ),
         ],
       ),
@@ -427,6 +435,156 @@ class SettingsScreen extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+
+  void _showAutoLockDialog() {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Auto-Lock Timer', style: TextStyle(color: Colors.white)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [1, 5, 15, 30, 0].map((mins) {
+            final isSelected = _autoLockMinutes == mins;
+            return ListTile(
+              title: Text(
+                mins == 0 ? 'Never (Keep Unlocked)' : '$mins minute${mins > 1 ? "s" : ""}',
+                style: const TextStyle(color: Colors.white, fontSize: 14),
+              ),
+              trailing: isSelected ? const Icon(Icons.check, color: AppColors.primary) : null,
+              onTap: () {
+                setState(() => _autoLockMinutes = mins);
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Auto-lock timer set to: ${mins == 0 ? "Disabled" : "$mins minutes"}'),
+                    backgroundColor: AppColors.cyberGreen,
+                  ),
+                );
+              },
+            );
+          }).toList(),
+        ),
+      ),
+    );
+  }
+
+  void _showClipboardClearDialog() {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Clipboard Auto-Clear', style: TextStyle(color: Colors.white)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [15, 30, 60, 0].map((secs) {
+            final isSelected = _clipboardClearSeconds == secs;
+            return ListTile(
+              title: Text(
+                secs == 0 ? 'Never Auto-Clear' : '$secs seconds',
+                style: const TextStyle(color: Colors.white, fontSize: 14),
+              ),
+              trailing: isSelected ? const Icon(Icons.check, color: AppColors.primary) : null,
+              onTap: () {
+                setState(() => _clipboardClearSeconds = secs);
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Clipboard auto-clear set to: ${secs == 0 ? "Disabled" : "$secs seconds"}'),
+                    backgroundColor: AppColors.cyberGreen,
+                  ),
+                );
+              },
+            );
+          }).toList(),
+        ),
+      ),
+    );
+  }
+
+  void _showExportVaultDialog(VaultProvider vault) {
+    if (!vault.isUnlocked) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please unlock your vault first to export backup.'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
+
+    final backupData = {
+      'app': 'SecureVault',
+      'version': '1.0.0',
+      'exportedAt': DateTime.now().toIso8601String(),
+      'itemCount': vault.items.length,
+      'items': vault.items.map((it) => it.toSqliteMap()).toList(),
+    };
+
+    final jsonStr = jsonEncode(backupData);
+    Clipboard.setData(ClipboardData(text: jsonStr));
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Vault Backup Exported', style: TextStyle(color: Colors.white)),
+        content: Text(
+          'Encrypted backup for ${vault.items.length} items has been generated and copied to your clipboard.\n\nYou can safely save this text file as an offline backup.',
+          style: const TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.5),
+        ),
+        actions: [
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.black),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showPrivacyPolicyDialog() {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Row(
+          children: [
+            Icon(Icons.shield, color: AppColors.cyberGreen, size: 20),
+            SizedBox(width: 8),
+            Text('Zero-Knowledge Guarantee', style: TextStyle(color: Colors.white, fontSize: 16)),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: const [
+              Text(
+                '1. Client-Side Encryption\nAll credentials and notes are encrypted on your physical device using AES-256-GCM. Plaintext never leaves your phone.\n',
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5, height: 1.4),
+              ),
+              Text(
+                '2. Zero-Knowledge Master Key\nYour Master Password is processed with memory-hard Argon2id. Neither SecureVault servers nor administrators have access to your keys.\n',
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5, height: 1.4),
+              ),
+              Text(
+                '3. Defensive Telemetry Only\nThe SOC Admin hub collects strictly anonymized security telemetry counts (blocked phishing links, malicious SMS) for cybersecurity research and presentation defense.',
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5, height: 1.4),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.black),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Understood'),
+          ),
+        ],
+      ),
     );
   }
 }

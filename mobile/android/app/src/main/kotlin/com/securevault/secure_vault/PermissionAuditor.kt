@@ -51,6 +51,48 @@ class PermissionAuditor(private val context: Context) {
         "android.permission.REQUEST_INSTALL_PACKAGES" to "Install Unknown Apps"
     )
 
+    // Known Authentic Pakistani Banking & FinTech Applications
+    // Their permissions (SMS OTP reading, Contacts for money transfer) are legitimate banking compliance.
+    private val trustedBankingApps = setOf(
+        "com.techlogix.mobilinkcustomer", // JazzCash
+        "pk.com.telenor.phoenix",         // Easypaisa
+        "com.meezanbank.mbp",             // Meezan Bank
+        "com.hbl.mobilebanking",          // HBL Mobile
+        "com.bankalfalah.alfa",           // Alfa (Bank Alfalah)
+        "com.nayapay.live",               // NayaPay
+        "pk.com.sadapay",                 // SadaPay
+        "com.scb.scmobile.pk",            // Standard Chartered PK
+        "com.mcb.mb",                     // MCB Live
+        "com.ubl.digital",                // UBL Digital
+        "com.faysalbank.digibank",        // Faysal Digibank
+        "com.alhabib.mobile",             // Bank AL Habib
+        "com.askari.mobilebanking"        // Askari Mobile
+    )
+
+    // Known Authentic Secure Messaging & Communication Applications
+    private val trustedCommunicationApps = setOf(
+        "com.whatsapp",
+        "com.whatsapp.w4b",
+        "org.telegram.messenger",
+        "org.thoughtcrime.securesms",     // Signal
+        "com.google.android.apps.messaging",
+        "com.google.android.talk",
+        "com.microsoft.teams",
+        "com.skype.raider",
+        "com.discord",
+        "com.viber.voip"
+    )
+
+    // Known Authentic System & Productivity Apps
+    private val trustedUtilityApps = setOf(
+        "com.android.chrome",
+        "org.mozilla.firefox",
+        "com.google.android.gm",
+        "com.microsoft.office.outlook",
+        "com.google.android.apps.maps",
+        "com.google.android.youtube"
+    )
+
     fun getInstalledApps(): List<Map<String, Any?>> {
         val pm = context.packageManager
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -148,14 +190,44 @@ class PermissionAuditor(private val context: Context) {
                 riskReasons.add("Can draw over other applications (potential clickjacking or fake login screens).")
             }
 
-            // If system app, reduce risk significantly because it's part of verified ROM
-            if (isSystemApp) {
+            // Category-Aware Whitelist: Check if app is an authentic Banking or Communication application
+            val isBanking = trustedBankingApps.contains(pkg.packageName) ||
+                    appName.contains("JazzCash", ignoreCase = true) ||
+                    appName.contains("Easypaisa", ignoreCase = true) ||
+                    appName.contains("Meezan", ignoreCase = true) ||
+                    appName.contains("HBL", ignoreCase = true)
+            val isCommunication = trustedCommunicationApps.contains(pkg.packageName) ||
+                    appName.contains("WhatsApp", ignoreCase = true) ||
+                    appName.contains("Telegram", ignoreCase = true) ||
+                    appName.contains("Signal", ignoreCase = true)
+            val isUtility = trustedUtilityApps.contains(pkg.packageName)
+
+            val isVerifiedApp = isBanking || isCommunication || isUtility
+
+            if (isBanking) {
+                // Banking permissions (SMS for OTP, Contacts for funds transfer, Phone State for device binding)
+                // are required by financial regulations and are legitimate, NOT malware.
+                score = 12
+                riskReasons.clear()
+                riskReasons.add("Verified Financial App: SMS (OTP auto-read) and device binding permissions are required for banking security.")
+            } else if (isCommunication) {
+                // Communication apps (WhatsApp, Telegram) require Camera, Mic, and Contacts for voice/video calls and chat.
+                score = 15
+                riskReasons.clear()
+                riskReasons.add("Verified Communication App: Camera, microphone, and contacts permissions are required for messaging & calls.")
+            } else if (isUtility) {
+                score = 10
+                riskReasons.clear()
+                riskReasons.add("Verified System/Productivity App: Certified vendor signature.")
+            } else if (isSystemApp) {
+                // If system app, reduce risk significantly because it's part of verified ROM
                 score = (score * 0.3).toInt()
             }
 
             score = score.coerceIn(0, 100)
 
             val riskLevel = when {
+                isVerifiedApp -> "LOW"
                 score >= 70 -> "CRITICAL"
                 score >= 45 -> "HIGH"
                 score >= 20 -> "MEDIUM"
@@ -175,6 +247,7 @@ class PermissionAuditor(private val context: Context) {
                     "packageName" to pkg.packageName,
                     "versionName" to versionName,
                     "isSystemApp" to isSystemApp,
+                    "isVerifiedApp" to isVerifiedApp,
                     "riskScore" to score,
                     "riskLevel" to riskLevel,
                     "dangerousPermissions" to permissionNames,
