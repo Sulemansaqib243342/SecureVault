@@ -78,6 +78,16 @@ app.use(
 app.use(express.json({ limit: '10mb' }));
 app.use(morgan('dev'));
 
+// Ensure MongoDB connection is ready on serverless cold starts
+app.use(async (req, res, next) => {
+  try {
+    await connectDB();
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Health Check Endpoint
 app.get('/api/v1/health', (req, res) => {
   res.status(200).json({
@@ -106,7 +116,11 @@ app.use('*', (req, res) => {
 app.use(errorHandler);
 
 const PORT = process.env.PORT || 5050;
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`🚀 SecureVault API Server running on port ${PORT}`);
-  console.log(`👉 Health Check: http://localhost:${PORT}/api/v1/health`);
-});
+if (!process.env.VERCEL) {
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`🚀 SecureVault API Server running on port ${PORT}`);
+    console.log(`👉 Health Check: http://localhost:${PORT}/api/v1/health`);
+  });
+}
+
+module.exports = app;
