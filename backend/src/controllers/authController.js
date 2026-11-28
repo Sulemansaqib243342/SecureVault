@@ -1,5 +1,6 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const { OAuth2Client } = require('google-auth-library');
 const User = require('../models/User');
 const { registerSchema, loginSchema, refreshSchema } = require('../utils/validators');
 
@@ -203,22 +204,59 @@ const logout = async (req, res, next) => {
 // POST /api/v1/auth/google
 const googleAuth = async (req, res, next) => {
   try {
-    const { email, googleId, displayName, salt } = req.body;
-    if (!email) {
-      return res.status(400).json({
+    const googleClientId = process.env.GOOGLE_CLIENT_ID;
+    if (!googleClientId) {
+      return res.status(503).json({
         success: false,
-        error: 'Email is required for Google authentication.',
+        error: 'Google Sign-In is not configured on this server (missing GOOGLE_CLIENT_ID).',
       });
     }
 
-    const cleanEmail = email.trim().toLowerCase();
+    const { idToken, salt } = req.body;
+    if (!idToken || typeof idToken !== 'string') {
+      return res.status(400).json({
+        success: false,
+        error: 'Google ID token is required.',
+      });
+    }
+
+    // WHY: Verify the cryptographic signature, issuer, expiry, and audience of the
+    // Google ID token server-side; never trust a client-submitted email address.
+    const client = new OAuth2Client(googleClientId);
+    let payload;
+    try {
+      const ticket = await client.verifyIdToken({
+        idToken,
+        audience: googleClientId,
+      });
+      payload = ticket.getPayload();
+    } catch (verifyErr) {
+      return res.status(401).json({
+        success: false,
+        error: 'Invalid or expired Google ID token.',
+      });
+    }
+
+    if (!payload || !payload.email || !payload.email_verified) {
+      return res.status(401).json({
+        success: false,
+        error: 'Google account email is not verified.',
+      });
+    }
+
+    const cleanEmail = payload.email.trim().toLowerCase();
+    const googleSub = payload.sub;
+    const displayName = payload.name || cleanEmail.split('@')[0];
+
     let user = await User.findOne({ email: cleanEmail });
 
     if (!user) {
       const crypto = require('crypto');
-      const userSalt = salt || crypto.randomBytes(16).toString('hex');
+      const userSalt = (typeof salt === 'string' && salt.length >= 16)
+        ? salt
+        : crypto.randomBytes(16).toString('hex');
       const randomSecret = crypto.randomBytes(32).toString('hex');
-      const passwordHash = await bcrypt.hash(`GOOGLE_OAUTH_${googleId || cleanEmail}_${randomSecret}`, 10);
+      const passwordHash = await bcrypt.hash(`GOOGLE_OAUTH_${googleSub}_${randomSecret}`, 12);
 
       user = new User({
         email: cleanEmail,
@@ -246,7 +284,7 @@ const googleAuth = async (req, res, next) => {
         id: user._id,
         email: user.email,
         salt: user.salt,
-        displayName: displayName || user.email.split('@')[0],
+        displayName,
       },
     });
   } catch (error) {

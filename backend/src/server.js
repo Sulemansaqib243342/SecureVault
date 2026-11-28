@@ -11,14 +11,70 @@ const vaultRoutes = require('./routes/vaultRoutes');
 const threatRoutes = require('./routes/threatRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 
+/**
+ * Validate critical security environment variables at startup.
+ * WHY: Fail closed if secrets or admin credentials are missing or weak,
+ * preventing the API from running with insecure defaults.
+ */
+function validateSecurityEnv() {
+  const accessSecret = process.env.JWT_ACCESS_SECRET;
+  const refreshSecret = process.env.JWT_REFRESH_SECRET;
+  const adminEmail = process.env.ADMIN_EMAIL;
+  const adminPasswordHash = process.env.ADMIN_PASSWORD_HASH;
+
+  const errors = [];
+
+  if (!accessSecret || accessSecret.length < 32) {
+    errors.push('JWT_ACCESS_SECRET must be set and at least 32 characters long.');
+  }
+  if (!refreshSecret || refreshSecret.length < 32) {
+    errors.push('JWT_REFRESH_SECRET must be set and at least 32 characters long.');
+  }
+  if (accessSecret && refreshSecret && accessSecret === refreshSecret) {
+    errors.push('JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be different.');
+  }
+  if (!adminEmail || !adminEmail.trim()) {
+    errors.push('ADMIN_EMAIL must be set in .env.');
+  }
+  if (!adminPasswordHash || !adminPasswordHash.startsWith('$2')) {
+    errors.push('ADMIN_PASSWORD_HASH must be set to a valid bcrypt hash in .env (use scripts/hash-admin-password.js).');
+  }
+
+  if (errors.length > 0) {
+    console.error('❌ FATAL: Server security configuration check failed:');
+    errors.forEach((err) => console.error(`   - ${err}`));
+    process.exit(1);
+  }
+}
+
+validateSecurityEnv();
+
 // Initialize MongoDB Connection
 connectDB();
 
 const app = express();
 
+// WHY: Enforce an explicit CORS origin allowlist from CORS_ORIGINS instead of
+// reflecting arbitrary origins (`origin: true`), blocking CSRF/cross-origin scraping.
+const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
 // Security Middlewares
 app.use(helmet());
-app.use(cors({ origin: true, credentials: true }));
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      // Allow requests with no Origin header (native mobile apps, curl, server-to-server)
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error(`CORS policy: Origin ${origin} is not allowed`));
+    },
+    credentials: true,
+  })
+);
 app.use(express.json({ limit: '10mb' }));
 app.use(morgan('dev'));
 
@@ -49,7 +105,7 @@ app.use('*', (req, res) => {
 // Central Error Handler
 app.use(errorHandler);
 
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.PORT || 5050;
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`🚀 SecureVault API Server running on port ${PORT}`);
   console.log(`👉 Health Check: http://localhost:${PORT}/api/v1/health`);

@@ -14,6 +14,7 @@ import 'package:provider/provider.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_endpoints.dart';
+import '../../../core/network/threat_reporter_service.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../vault/providers/vault_provider.dart';
 
@@ -25,7 +26,6 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  int _autoLockMinutes = 5;
   int _clipboardClearSeconds = 30;
 
   @override
@@ -57,8 +57,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _buildSettingsTile(
             icon: Icons.timer_outlined,
             title: 'Auto-Lock Timer',
-            subtitle: _autoLockMinutes == 0 ? 'Disabled' : '$_autoLockMinutes minutes',
-            onTap: _showAutoLockDialog,
+            subtitle: vault.autoLockMinutes == 0
+                ? 'Immediately when backgrounded'
+                : '${vault.autoLockMinutes} minute${vault.autoLockMinutes > 1 ? "s" : ""}',
+            onTap: () => _showAutoLockDialog(vault),
           ),
           _buildSettingsTile(
             icon: Icons.content_paste_off,
@@ -72,6 +74,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
             subtitle: 'Enable SecureVault in phone settings to autofill passwords in other apps',
             onTap: () async {
               const MethodChannel('com.securevault.app/permissions').invokeMethod('openAutofillSettings');
+            },
+          ),
+          FutureBuilder<bool>(
+            future: ThreatReporterService().isTelemetryOptIn(),
+            builder: (context, snapshot) {
+              final optedIn = snapshot.data ?? false;
+              return _buildSettingsTile(
+                icon: Icons.analytics_outlined,
+                title: 'Anonymous Threat Telemetry (Opt-In)',
+                subtitle: 'Share coarse threat counts/categories with SOC. Never sends URLs, SMS text, SSIDs, or app names.',
+                trailing: Switch(
+                  value: optedIn,
+                  activeThumbColor: AppColors.primary,
+                  onChanged: (val) async {
+                    await ThreatReporterService().setTelemetryOptIn(val);
+                    if (mounted) setState(() {});
+                  },
+                ),
+              );
             },
           ),
 
@@ -446,7 +467,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  void _showAutoLockDialog() {
+  void _showAutoLockDialog(VaultProvider vault) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -454,23 +475,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
         title: const Text('Auto-Lock Timer', style: TextStyle(color: Colors.white)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
-          children: [1, 5, 15, 30, 0].map((mins) {
-            final isSelected = _autoLockMinutes == mins;
+          children: [0, 1, 5].map((mins) {
+            final isSelected = vault.autoLockMinutes == mins;
+            final label = mins == 0
+                ? 'Immediately (on background)'
+                : '$mins minute${mins > 1 ? "s" : ""}';
             return ListTile(
               title: Text(
-                mins == 0 ? 'Never (Keep Unlocked)' : '$mins minute${mins > 1 ? "s" : ""}',
+                label,
                 style: const TextStyle(color: Colors.white, fontSize: 14),
               ),
               trailing: isSelected ? const Icon(Icons.check, color: AppColors.primary) : null,
-              onTap: () {
-                setState(() => _autoLockMinutes = mins);
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('Auto-lock timer set to: ${mins == 0 ? "Disabled" : "$mins minutes"}'),
-                    backgroundColor: AppColors.cyberGreen,
-                  ),
-                );
+              onTap: () async {
+                await vault.setAutoLockMinutes(mins);
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Auto-lock set to: $label'),
+                      backgroundColor: AppColors.cyberGreen,
+                    ),
+                  );
+                }
               },
             );
           }).toList(),

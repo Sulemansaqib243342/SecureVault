@@ -36,8 +36,9 @@ dependencies:
   convert: ^3.1.1                  # Base64/hex encoding utilities
   uuid: ^4.5.1                     # UUID generation for vault item IDs
 
-  # ── Biometrics ──
+  # ── Biometrics & Auth ──
   local_auth: ^2.3.0               # Fingerprint / face unlock via BiometricPrompt
+  google_sign_in: ^6.2.1           # Native Google OAuth 2.0 ID token sign-in
 
   # ── Permissions ──
   permission_handler: ^11.3.1      # Runtime permission requests (SMS, Wi-Fi, etc.)
@@ -57,3 +58,4 @@ flutter:
   assets:
     - assets/images/
     - assets/icons/
+    - assets/config/

@@ -2,20 +2,21 @@
 // VaultProvider — State Management for Password Vault
 //
 // WHY:
-// 1. Zero-Knowledge: The Master Key exists ONLY in RAM while
-//    the vault is unlocked. When the app locks (manually or via
-//    the auto-lock timer), the key is discarded from memory.
-// 2. Auto-Lock Timer: Automatically locks the vault after 5 minutes
-//    of inactivity to protect against physical device theft.
-// 3. Biometric Integration: Uses local_auth to unlock the vault
-//    with fingerprint or face recognition, securely retrieving the
-//    derived key from Android Keystore-backed FlutterSecureStorage.
+// 1. Zero-Knowledge: The Master Encryption Key (HKDF-derived MEK) exists
+//    ONLY in RAM while the vault is unlocked. When the app locks (manually,
+//    on background, or via inactivity timer), the key is wiped from memory
+//    and the clipboard is cleared.
+// 2. Biometric Unlock (Opt-In, Device-Protected): Biometrics are NEVER
+//    auto-enabled without consent. When enabled in Settings, the MEK is cached
+//    in Android EncryptedSharedPreferences (device-protected) and gated by
+//    local_auth BiometricPrompt (not per-operation CryptoObject-bound).
 // ============================================
 
 import 'dart:async';
 import 'dart:convert';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:local_auth/local_auth.dart';
 
@@ -42,7 +43,7 @@ class VaultProvider extends ChangeNotifier {
   bool _isMasterPasswordSet = false;
   bool _isUnlocked = false;
   bool _isBiometricEnabled = false;
-  int _autoLockMinutes = 5;
+  int _autoLockMinutes = 5; // 0 = immediately on background, 1 = 1 min, 5 = 5 min
   bool _isSyncing = false;
   String? _syncStatusMessage;
 
@@ -50,6 +51,7 @@ class VaultProvider extends ChangeNotifier {
   List<VaultItem> _items = [];
   Timer? _autoLockTimer;
   DateTime _lastActivityTime = DateTime.now();
+  DateTime? _backgroundedAt;
 
   // ── Getters ──
   bool get isLoading => _isLoading;
@@ -85,47 +87,35 @@ class VaultProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Sets up a new Master Password (first-time vault creation)
+  /// Sets up a new Master Password (first-time vault creation).
+  /// WHY: Biometrics are NOT auto-enabled here; users opt in explicitly in Settings.
   Future<bool> setupMasterPassword(String password) async {
     try {
-      // 1. Generate fresh 16-byte random salt
       final salt = VaultCrypto.generateSalt(16);
       final saltBase64 = base64Encode(salt);
 
-      // 2. Derive Master Key using Argon2id
-      final derivedKey = await VaultCrypto.deriveMasterKey(
+      final argon2Key = await VaultCrypto.deriveMasterKey(
         masterPassword: password,
         salt: salt,
       );
 
-      // 3. Compute verifier hash (SHA-256 of derived key bytes + salt)
-      final keyBytes = await derivedKey.extractBytes();
-      final verifier = VaultCrypto.sha256Hash(
-        base64Encode(keyBytes) + saltBase64,
+      // HKDF-SHA256 key separation: distinct MEK and Verifier Key
+      final subkeys = await VaultCrypto.deriveSubkeys(
+        argon2Output: argon2Key,
+        salt: salt,
+      );
+      final verifier = await VaultCrypto.computeVerifier(
+        verifierKey: subkeys.verifierKey,
+        salt: salt,
       );
 
-      // 4. Save salt and verifier to Android Keystore
       await _storage.write(key: _keyKdfSalt, value: saltBase64);
       await _storage.write(key: _keyPasswordVerifier, value: verifier);
 
-      _masterKey = derivedKey;
+      _masterKey = subkeys.encryptionKey;
       _isMasterPasswordSet = true;
       _isUnlocked = true;
       _startAutoLockTimer();
-
-      // Automatically enable and cache biometric master key if device supports it
-      try {
-        final isSupported = await _localAuth.isDeviceSupported();
-        final canCheck = await _localAuth.canCheckBiometrics;
-        if (isSupported || canCheck) {
-          _isBiometricEnabled = true;
-          await _storage.write(key: _keyBiometricEnabled, value: 'true');
-          await _storage.write(
-            key: _keyBiometricMasterKey,
-            value: base64Encode(keyBytes),
-          );
-        }
-      } catch (_) {}
 
       await _loadAndDecryptItems();
       notifyListeners();
@@ -136,7 +126,8 @@ class VaultProvider extends ChangeNotifier {
     }
   }
 
-  /// Unlocks the vault using the user's Master Password
+  /// Unlocks the vault using the user's Master Password (supports one-time migration
+  /// from legacy non-HKDF verifiers to HKDF-SHA256 separated keys).
   Future<bool> unlockWithPassword(String password) async {
     try {
       final saltBase64 = await _storage.read(key: _keyKdfSalt);
@@ -147,29 +138,67 @@ class VaultProvider extends ChangeNotifier {
       }
 
       final salt = base64Decode(saltBase64);
-
-      // Derive key with Argon2id
-      final derivedKey = await VaultCrypto.deriveMasterKey(
+      final argon2Key = await VaultCrypto.deriveMasterKey(
         masterPassword: password,
         salt: salt,
       );
-
-      // Check verifier
-      final keyBytes = await derivedKey.extractBytes();
-      final candidateVerifier = VaultCrypto.sha256Hash(
-        base64Encode(keyBytes) + saltBase64,
+      final subkeys = await VaultCrypto.deriveSubkeys(
+        argon2Output: argon2Key,
+        salt: salt,
       );
 
-      if (candidateVerifier != expectedVerifier) {
-        return false; // Wrong password
+      SecretKey activeKey;
+
+      if (expectedVerifier.startsWith(VaultCrypto.verifierV2Prefix)) {
+        final candidateVerifier = await VaultCrypto.computeVerifier(
+          verifierKey: subkeys.verifierKey,
+          salt: salt,
+        );
+        if (candidateVerifier != expectedVerifier) {
+          return false; // Wrong password
+        }
+        activeKey = subkeys.encryptionKey;
+      } else {
+        // One-time migration from legacy v1 verifier (raw Argon2 key) to HKDF v2
+        final legacyBytes = await argon2Key.extractBytes();
+        final legacyVerifier = VaultCrypto.sha256Hash(
+          base64Encode(legacyBytes) + saltBase64,
+        );
+        if (legacyVerifier != expectedVerifier) {
+          return false; // Wrong password
+        }
+
+        // Re-encrypt existing items under the new HKDF-derived MEK
+        final existingItems = await VaultDatabase.instance.getAllActiveItems();
+        for (final item in existingItems) {
+          final decrypted = await item.decryptWithKey(argon2Key);
+          if (decrypted.decryptedData != null) {
+            final reEncrypted = await VaultItem.createEncrypted(
+              title: decrypted.title,
+              type: decrypted.type,
+              data: decrypted.decryptedData!,
+              secretKey: subkeys.encryptionKey,
+            );
+            await VaultDatabase.instance.updateItem(
+              reEncrypted.copyWith(version: item.version + 1),
+            );
+          }
+        }
+
+        final newVerifier = await VaultCrypto.computeVerifier(
+          verifierKey: subkeys.verifierKey,
+          salt: salt,
+        );
+        await _storage.write(key: _keyPasswordVerifier, value: newVerifier);
+        activeKey = subkeys.encryptionKey;
       }
 
-      _masterKey = derivedKey;
+      _masterKey = activeKey;
       _isUnlocked = true;
       _startAutoLockTimer();
 
-      // If biometrics enabled, cache key in Keystore
       if (_isBiometricEnabled) {
+        final keyBytes = await activeKey.extractBytes();
         await _storage.write(
           key: _keyBiometricMasterKey,
           value: base64Encode(keyBytes),
@@ -185,7 +214,9 @@ class VaultProvider extends ChangeNotifier {
     }
   }
 
-  /// Unlocks the vault using device biometrics (fingerprint / face)
+  /// Unlocks the vault using device biometrics (fingerprint / face).
+  /// Note: The cached key is device-protected in EncryptedSharedPreferences and
+  /// gated by local_auth UI authentication (not per-operation CryptoObject-bound).
   Future<bool> unlockWithBiometrics() async {
     try {
       final canCheck = await _localAuth.canCheckBiometrics;
@@ -219,46 +250,7 @@ class VaultProvider extends ChangeNotifier {
     }
   }
 
-  /// Unlocks or creates the zero-knowledge vault using Google OAuth identity
-  Future<bool> unlockWithGoogleAccount({
-    required String email,
-    required String salt,
-  }) async {
-    try {
-      final googleVaultSecret = 'GOOGLE_OAUTH_VAULT_KEY_${email.trim().toLowerCase()}_$salt';
-
-      // 1. If master password not set yet, set it up using derived google secret
-      if (!_isMasterPasswordSet) {
-        return await setupMasterPassword(googleVaultSecret);
-      }
-
-      // 2. Try unlocking with google secret
-      final unlocked = await unlockWithPassword(googleVaultSecret);
-      if (unlocked) {
-        return true;
-      }
-
-      // 3. Fallback: if biometric master key exists in Keystore, unlock with it
-      final biometricKey = await _storage.read(key: _keyBiometricMasterKey);
-      if (biometricKey != null) {
-        final keyBytes = base64Decode(biometricKey);
-        _masterKey = SecretKey(keyBytes);
-        _isUnlocked = true;
-        _startAutoLockTimer();
-        await _loadAndDecryptItems();
-        notifyListeners();
-        return true;
-      }
-
-      // 4. Otherwise re-setup vault with Google Identity
-      return await setupMasterPassword(googleVaultSecret);
-    } catch (e) {
-      debugPrint('unlockWithGoogleAccount error: $e');
-      return false;
-    }
-  }
-
-  /// Enables or disables biometric unlock
+  /// Enables or disables biometric unlock (opt-in from Settings)
   Future<bool> setBiometricsEnabled(bool enabled) async {
     if (enabled) {
       try {
@@ -309,7 +301,7 @@ class VaultProvider extends ChangeNotifier {
     return await setBiometricsEnabled(true);
   }
 
-  /// Updates auto-lock duration in minutes
+  /// Updates auto-lock duration in minutes (0 = immediately on background)
   Future<void> setAutoLockMinutes(int minutes) async {
     _autoLockMinutes = minutes;
     await _storage.write(key: _keyAutoLockMinutes, value: minutes.toString());
@@ -317,13 +309,40 @@ class VaultProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Manually locks the vault immediately (wipes key and decrypted items from RAM)
+  /// Called by WidgetsBindingObserver when app moves to background
+  void onAppPaused() {
+    if (!_isUnlocked) return;
+    _backgroundedAt = DateTime.now();
+    if (_autoLockMinutes == 0) {
+      lock();
+    }
+  }
+
+  /// Called by WidgetsBindingObserver when app returns to foreground
+  void onAppResumed() {
+    if (!_isUnlocked || _backgroundedAt == null) {
+      _backgroundedAt = null;
+      return;
+    }
+    final elapsed = DateTime.now().difference(_backgroundedAt!);
+    _backgroundedAt = null;
+    if (elapsed.inMinutes >= _autoLockMinutes) {
+      lock();
+    }
+  }
+
+  /// Manually locks the vault immediately (wipes key, decrypted items, and clipboard)
   void lock() {
     _masterKey = null;
     _isUnlocked = false;
     _autoLockTimer?.cancel();
     _autoLockTimer = null;
+    _backgroundedAt = null;
     _items = [];
+    // WHY: Clear clipboard on lock so copied passwords/cards are not left exposed.
+    try {
+      Clipboard.setData(const ClipboardData(text: ''));
+    } catch (_) {}
     notifyListeners();
   }
 
@@ -335,6 +354,7 @@ class VaultProvider extends ChangeNotifier {
   void _startAutoLockTimer() {
     _autoLockTimer?.cancel();
     _lastActivityTime = DateTime.now();
+    if (_autoLockMinutes <= 0) return;
 
     _autoLockTimer = Timer.periodic(const Duration(seconds: 15), (timer) {
       if (!_isUnlocked) {

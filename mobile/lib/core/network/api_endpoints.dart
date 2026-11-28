@@ -1,8 +1,12 @@
 class ApiEndpoints {
   ApiEndpoints._();
 
-  // 10.0.2.2 is Android Emulator's loopback alias for localhost of the host machine
-  static const String defaultBaseUrl = 'http://10.0.2.2:5050/api/v1';
+  static const String _envBaseUrl = String.fromEnvironment('API_BASE_URL');
+
+  // Configurable at build time via --dart-define=API_BASE_URL=https://your-api.onrender.com/api/v1
+  // Falls back to Android Emulator loopback (10.0.2.2) in debug builds.
+  static const String defaultBaseUrl =
+      _envBaseUrl != '' ? _envBaseUrl : 'http://10.0.2.2:5050/api/v1';
 
   static const String health = '/health';
   static const String register = '/auth/register';

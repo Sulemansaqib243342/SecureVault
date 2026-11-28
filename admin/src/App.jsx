@@ -1,4 +1,19 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  PieChart,
+  Pie,
+  Cell,
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+} from 'recharts';
 import {
   Shield,
   LayoutDashboard,
@@ -13,55 +28,72 @@ import {
   CheckCircle2,
   Server,
   Activity,
-  Layers,
-  FileText,
   KeyRound,
-  ExternalLink,
   ChevronDown,
 } from 'lucide-react';
 
-const API_BASE = 'http://localhost:5050/api/v1';
+const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:5050/api/v1';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'telemetry' | 'vault' | 'database' | 'defense'
-  const [token, setToken] = useState(localStorage.getItem('admin_token') || '');
+  const [token, setToken] = useState(sessionStorage.getItem('admin_token') || '');
   const [stats, setStats] = useState(null);
+  const [timeSeries, setTimeSeries] = useState([]);
   const [threats, setThreats] = useState([]);
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(false);
   const [filterCategory, setFilterCategory] = useState('ALL');
-  const [sortOrder, setSortOrder] = useState('newest');
   const [showLoginModal, setShowLoginModal] = useState(false);
-  const [resetModalUser, setResetModalUser] = useState(null);
-  const [resetResult, setResetResult] = useState(null);
-  const [loginEmail, setLoginEmail] = useState('admin@securevault.local');
-  const [loginPassword, setLoginPassword] = useState('Admin@SecureVault2026!');
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
   const [seedMessage, setSeedMessage] = useState('');
 
-  useEffect(() => {
-    fetchData();
-    const interval = setInterval(fetchData, 10000);
-    return () => clearInterval(interval);
-  }, [token]);
+  const handleLogout = useCallback(() => {
+    setToken('');
+    sessionStorage.removeItem('admin_token');
+    setStats(null);
+    setTimeSeries([]);
+    setThreats([]);
+    setUsers([]);
+  }, []);
 
-  async function fetchData() {
+  const fetchData = useCallback(async () => {
+    if (!token) {
+      setStats(null);
+      setTimeSeries([]);
+      setThreats([]);
+      setUsers([]);
+      return;
+    }
+
     setLoading(true);
     try {
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
-      const resStats = await fetch(`${API_BASE}/admin/stats/overview`, { headers });
+      const headers = { Authorization: `Bearer ${token}` };
+      const [resStats, resSeries, resList, resUsers] = await Promise.all([
+        fetch(`${API_BASE}/admin/stats/overview`, { headers }),
+        fetch(`${API_BASE}/admin/stats/threats`, { headers }),
+        fetch(`${API_BASE}/threats?limit=50`, { headers }),
+        fetch(`${API_BASE}/admin/users`, { headers }),
+      ]);
+
+      if ([resStats, resSeries, resList, resUsers].some((r) => r.status === 401)) {
+        handleLogout();
+        return;
+      }
+
       if (resStats.ok) {
         const json = await resStats.json();
         setStats(json.data);
       }
-
-      const resList = await fetch(`${API_BASE}/threats?limit=50`);
+      if (resSeries.ok) {
+        const json = await resSeries.json();
+        setTimeSeries(json.data || []);
+      }
       if (resList.ok) {
         const json = await resList.json();
         setThreats(json.data || []);
       }
-
-      const resUsers = await fetch(`${API_BASE}/admin/users`);
       if (resUsers.ok) {
         const json = await resUsers.json();
         setUsers(json.data || []);
@@ -71,24 +103,13 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [token, handleLogout]);
 
-  async function handleResetPassword(userId) {
-    try {
-      const res = await fetch(`${API_BASE}/admin/users/${userId}/reset`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      });
-      const data = await res.json();
-      if (data.success) {
-        setResetResult(data.data);
-        fetchData();
-      }
-    } catch (e) {
-      alert('Password reset failed: ' + e.message);
-    }
-  }
+  useEffect(() => {
+    fetchData();
+    const interval = setInterval(fetchData, 10000);
+    return () => clearInterval(interval);
+  }, [fetchData]);
 
   async function handleLogin(e) {
     e.preventDefault();
@@ -102,29 +123,32 @@ export default function App() {
       const data = await res.json();
       if (data.success && data.token) {
         setToken(data.token);
-        localStorage.setItem('admin_token', data.token);
+        sessionStorage.setItem('admin_token', data.token);
         setShowLoginModal(false);
         fetchData();
       } else {
         setLoginError(data.error || 'Authentication failed');
       }
     } catch {
-      setLoginError('Cannot connect to backend on port 5050');
+      setLoginError(`Cannot connect to backend at ${API_BASE}`);
     }
   }
 
-  function handleLogout() {
-    setToken('');
-    localStorage.removeItem('admin_token');
-    fetchData();
-  }
-
   async function handleSeedThreats() {
+    if (!token) {
+      setSeedMessage('Sign in as Administrator first.');
+      return;
+    }
     setSeedMessage('Seeding realistic scenarios...');
     try {
-      const res = await fetch(`${API_BASE}/admin/seed-threats?force=true`, { method: 'POST' });
+      const headers = { Authorization: `Bearer ${token}` };
+      const res = await fetch(`${API_BASE}/admin/seed-threats?force=true`, { method: 'POST', headers });
+      if (res.status === 401) {
+        handleLogout();
+        return;
+      }
       const data = await res.json();
-      setSeedMessage(data.message || 'Seeded successfully!');
+      setSeedMessage(data.message || data.error || 'Seeded successfully!');
       setTimeout(() => setSeedMessage(''), 4000);
       fetchData();
     } catch {
@@ -132,107 +156,59 @@ export default function App() {
     }
   }
 
-  // Pre-calculated stats or fallback realistic metrics for presentation
-  const defaultThreats = [
-    {
-      _id: 't1',
-      threatCategory: 'PHISHING_URL',
-      riskLevel: 'CRITICAL',
-      details: 'Phishing domain impersonating JazzCash: http://jazzcash-biometric-verify.xyz/auth',
-      metadata: { brand: 'JazzCash', tld: 'xyz', protocol: 'http' },
-      createdAt: '2026-11-26T17:27:03.000Z',
-    },
-    {
-      _id: 't2',
-      threatCategory: 'PHISHING_URL',
-      riskLevel: 'CRITICAL',
-      details: 'Phishing domain impersonating JazzCash: http://jazzcash-biometric-verify.xyz/auth',
-      metadata: { brand: 'JazzCash', tld: 'xyz', protocol: 'http' },
-      createdAt: '2026-11-26T17:04:16.000Z',
-    },
-    {
-      _id: 't3',
-      threatCategory: 'MALICIOUS_SMS',
-      riskLevel: 'HIGH',
-      details: 'Smishing scam claiming BISP cash grant: "URGENT: BISP 25,000 RS approved. Claim at http://bisp-claim.top"',
-      metadata: { keywords: 'urgent, bisp, claim', tld: 'top' },
-      createdAt: '2026-11-26T14:27:03.000Z',
-    },
-    {
-      _id: 't4',
-      threatCategory: 'MALICIOUS_SMS',
-      riskLevel: 'HIGH',
-      details: 'Smishing scam claiming BISP cash grant: "URGENT: BISP 25,000 RS approved. Claim at http://bisp-claim.top"',
-      metadata: { keywords: 'urgent, bisp, claim', tld: 'top' },
-      createdAt: '2026-11-26T14:04:16.000Z',
-    },
-    {
-      _id: 't5',
-      threatCategory: 'RISKY_APP',
-      riskLevel: 'CRITICAL',
-      details: 'Malicious Flashlight Utility requested SMS read (2FA interception) + Screen Overlay permission.',
-      metadata: { packageName: 'com.flashlight.pro.utility', dangerousPerms: ['READ_SMS', 'SYSTEM_ALERT_WINDOW'] },
-      createdAt: '2026-11-26T11:27:03.000Z',
-    },
-    {
-      _id: 't6',
-      threatCategory: 'RISKY_APP',
-      riskLevel: 'CRITICAL',
-      details: 'Malicious Flashlight Utility requested SMS read (2FA OTPs) + Screen Overlay permission.',
-      metadata: { packageName: 'com.flashlight.pro.utility', dangerousPerms: ['READ_SMS', 'SYSTEM_ALERT_WINDOW'] },
-      createdAt: '2026-11-26T11:04:16.000Z',
-    },
-    {
-      _id: 't7',
-      threatCategory: 'WEAK_WIFI',
-      riskLevel: 'CRITICAL',
-      details: 'Unencrypted Open Public Wi-Fi access point detected: "Airport_Free_HighSpeed_Guest"',
-      metadata: { ssid: 'Airport_Free_HighSpeed_Guest', security: 'OPEN', risk: 'MitM_Traffic_Snoop' },
-      createdAt: '2026-11-26T05:27:03.000Z',
-    },
-    {
-      _id: 't8',
-      threatCategory: 'WEAK_WIFI',
-      riskLevel: 'CRITICAL',
-      details: 'Unencrypted Open Public Wi-Fi access point detected: "Airport_Free_HighSpeed_Guest"',
-      metadata: { ssid: 'Airport_Free_HighSpeed_Guest', security: 'OPEN', risk: 'MitM_Traffic_Snoop' },
-      createdAt: '2026-11-26T05:04:16.000Z',
-    },
-    {
-      _id: 't9',
-      threatCategory: 'PHISHING_URL',
-      riskLevel: 'HIGH',
-      details: 'Typosquatting attack targeting Meezan Bank: http://meezanbank-auth-verify.top/login',
-      metadata: { brand: 'Meezan Bank', tld: 'top' },
-      createdAt: '2026-11-25T21:27:03.000Z',
-    },
-    {
-      _id: 't10',
-      threatCategory: 'PHISHING_URL',
-      riskLevel: 'HIGH',
-      details: 'Typosquatting attack targeting Meezan Bank: http://meezanbank-auth-verify.top/login',
-      metadata: { brand: 'Meezan Bank', tld: 'top' },
-      createdAt: '2026-11-25T21:04:16.000Z',
-    },
-  ];
-
-  const activeThreatsList = threats.length > 0 ? threats : defaultThreats;
+  const activeThreatsList = threats;
 
   const filteredThreats = activeThreatsList.filter((t) => {
     if (filterCategory === 'ALL') return true;
     return t.threatCategory === filterCategory;
   });
 
-  const totalThreats = activeThreatsList.length || 16;
-  const countPhishing = activeThreatsList.filter((t) => t.threatCategory === 'PHISHING_URL').length || 6;
-  const countSmishing = activeThreatsList.filter((t) => t.threatCategory === 'MALICIOUS_SMS').length || 4;
-  const countRiskyApp = activeThreatsList.filter((t) => t.threatCategory === 'RISKY_APP').length || 2;
-  const countWifi = activeThreatsList.filter((t) => t.threatCategory === 'WEAK_WIFI').length || 4;
+  const totalThreats = stats?.totalThreats ?? activeThreatsList.length;
+  const countPhishing = stats?.threatsByCategory?.PHISHING_URL ?? activeThreatsList.filter((t) => t.threatCategory === 'PHISHING_URL').length;
+  const countSmishing = stats?.threatsByCategory?.MALICIOUS_SMS ?? activeThreatsList.filter((t) => t.threatCategory === 'MALICIOUS_SMS').length;
+  const countRiskyApp = stats?.threatsByCategory?.RISKY_APP ?? activeThreatsList.filter((t) => t.threatCategory === 'RISKY_APP').length;
+  const countWifi = stats?.threatsByCategory?.WEAK_WIFI ?? activeThreatsList.filter((t) => t.threatCategory === 'WEAK_WIFI').length;
 
-  const countCritical = activeThreatsList.filter((t) => (t.riskLevel || '').toUpperCase() === 'CRITICAL').length || 6;
-  const countHigh = activeThreatsList.filter((t) => (t.riskLevel || '').toUpperCase() === 'HIGH').length || 4;
+  const countCritical = stats?.threatsBySeverity?.CRITICAL ?? activeThreatsList.filter((t) => (t.riskLevel || '').toUpperCase() === 'CRITICAL').length;
+  const countHigh = stats?.threatsBySeverity?.HIGH ?? activeThreatsList.filter((t) => (t.riskLevel || '').toUpperCase() === 'HIGH').length;
+  const countMedium = stats?.threatsBySeverity?.MEDIUM ?? activeThreatsList.filter((t) => (t.riskLevel || '').toUpperCase() === 'MEDIUM').length;
+  const countLow = stats?.threatsBySeverity?.LOW ?? activeThreatsList.filter((t) => (t.riskLevel || '').toUpperCase() === 'LOW').length;
 
-  const registeredUsersCount = stats?.totalUsers || 1;
+  const registeredUsersCount = stats?.totalUsers ?? 0;
+
+  const categoryChartData = [
+    { name: 'Phishing URL', count: countPhishing, fill: '#F43F5E' },
+    { name: 'Smishing SMS', count: countSmishing, fill: '#F59E0B' },
+    { name: 'Risky App', count: countRiskyApp, fill: '#8B5CF6' },
+    { name: 'Weak Wi-Fi', count: countWifi, fill: '#10B981' },
+  ];
+
+  const severityChartData = [
+    { name: 'Critical', value: countCritical, color: '#F43F5E' },
+    { name: 'High', value: countHigh, color: '#F59E0B' },
+    { name: 'Medium', value: countMedium, color: '#38BDF8' },
+    { name: 'Low', value: countLow, color: '#10B981' },
+  ].filter((d) => d.value > 0);
+
+  // Build 7-day timeline data from /admin/stats/threats aggregation
+  const timelineChartData = useMemo(() => {
+    const timelineMap = {};
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      const key = d.toISOString().slice(0, 10);
+      timelineMap[key] = { day: key.slice(5), threats: 0 };
+    }
+    timeSeries.forEach((entry) => {
+      const dayKey = entry?._id?.day;
+      if (dayKey && timelineMap[dayKey]) {
+        timelineMap[dayKey].threats += entry.count || 0;
+      }
+    });
+    return Object.values(timelineMap);
+  }, [timeSeries]);
+
+  const pct = (n) => (totalThreats > 0 ? ((n / totalThreats) * 100).toFixed(1) : '0.0');
 
   function formatTime(isoString) {
     if (!isoString) return '';
@@ -697,6 +673,85 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Recharts Telemetry Visualizations (Category, Severity, 7-Day Timeline) */}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
+                  gap: '18px',
+                  marginBottom: '24px',
+                }}
+              >
+                {/* Chart 1: Threats by Category */}
+                <div style={{ background: '#0D1322', border: '1px solid #151F33', borderRadius: '14px', padding: '22px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                    <h3 style={{ fontSize: '15px', fontWeight: 700, color: '#FFFFFF' }}>Threats by category</h3>
+                    <span style={{ fontSize: '12px', color: '#64748B' }}>{totalThreats} total</span>
+                  </div>
+                  <div style={{ width: '100%', height: 220 }}>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={categoryChartData} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
+                        <XAxis dataKey="name" tick={{ fill: '#94A3B8', fontSize: 11 }} />
+                        <YAxis allowDecimals={false} tick={{ fill: '#94A3B8', fontSize: 11 }} />
+                        <Tooltip contentStyle={{ backgroundColor: '#090D17', border: '1px solid #1C2740', color: '#F8FAFC' }} />
+                        <Bar dataKey="count" radius={[6, 6, 0, 0]}>
+                          {categoryChartData.map((entry, idx) => (
+                            <Cell key={`cat-${idx}`} fill={entry.fill} />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+
+                {/* Chart 2: Severity Distribution */}
+                <div style={{ background: '#0D1322', border: '1px solid #151F33', borderRadius: '14px', padding: '22px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                    <h3 style={{ fontSize: '15px', fontWeight: 700, color: '#FFFFFF' }}>Severity distribution</h3>
+                    <span style={{ fontSize: '12px', color: '#64748B' }}>Anonymous counts</span>
+                  </div>
+                  <div style={{ width: '100%', height: 220 }}>
+                    {severityChartData.length === 0 ? (
+                      <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748B', fontSize: '12.5px' }}>
+                        {token ? 'No threat events recorded yet.' : 'Sign in as Administrator to view charts.'}
+                      </div>
+                    ) : (
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                          <Pie data={severityChartData} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={48} outerRadius={78} paddingAngle={3}>
+                            {severityChartData.map((entry, idx) => (
+                              <Cell key={`sev-${idx}`} fill={entry.color} />
+                            ))}
+                          </Pie>
+                          <Tooltip contentStyle={{ backgroundColor: '#090D17', border: '1px solid #1C2740', color: '#F8FAFC' }} />
+                          <Legend wrapperStyle={{ fontSize: '12px', color: '#94A3B8' }} />
+                        </PieChart>
+                      </ResponsiveContainer>
+                    )}
+                  </div>
+                </div>
+
+                {/* Chart 3: 7-Day Threat Timeline */}
+                <div style={{ background: '#0D1322', border: '1px solid #151F33', borderRadius: '14px', padding: '22px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                    <h3 style={{ fontSize: '15px', fontWeight: 700, color: '#FFFFFF' }}>7-day threat timeline</h3>
+                    <span style={{ fontSize: '12px', color: '#64748B' }}>Daily signals</span>
+                  </div>
+                  <div style={{ width: '100%', height: 220 }}>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart data={timelineChartData} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
+                        <XAxis dataKey="day" tick={{ fill: '#94A3B8', fontSize: 11 }} />
+                        <YAxis allowDecimals={false} tick={{ fill: '#94A3B8', fontSize: 11 }} />
+                        <Tooltip contentStyle={{ backgroundColor: '#090D17', border: '1px solid #1C2740', color: '#F8FAFC' }} />
+                        <Area type="monotone" dataKey="threats" stroke="#10B981" fill="rgba(16, 185, 129, 0.2)" strokeWidth={2} />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              </div>
+
               {/* 2 Columns: Threat Vector Breakdown & Infrastructure Status */}
               <div
                 style={{
@@ -901,13 +956,13 @@ export default function App() {
                           <span style={{ width: '8px', height: '8px', borderRadius: '2px', background: '#F43F5E' }} />
                           Phishing URL
                         </td>
-                        <td style={{ padding: '14px', color: '#F8FAFC', fontWeight: 600 }}>6</td>
+                        <td style={{ padding: '14px', color: '#F8FAFC', fontWeight: 600 }}>{countPhishing}</td>
                         <td style={{ padding: '14px' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                             <div style={{ width: '80px', height: '4px', background: '#162035', borderRadius: '2px', overflow: 'hidden' }}>
-                              <div style={{ width: '37.5%', height: '100%', background: '#F43F5E' }} />
+                              <div style={{ width: `${pct(countPhishing)}%`, height: '100%', background: '#F43F5E' }} />
                             </div>
-                            <span style={{ fontSize: '11px', color: '#94A3B8' }}>37.5%</span>
+                            <span style={{ fontSize: '11px', color: '#94A3B8' }}>{pct(countPhishing)}%</span>
                           </div>
                         </td>
                         <td style={{ padding: '14px', color: '#94A3B8' }}>Anonymized</td>
@@ -919,13 +974,13 @@ export default function App() {
                           <span style={{ width: '8px', height: '8px', borderRadius: '2px', background: '#F59E0B' }} />
                           Malicious SMS / smishing
                         </td>
-                        <td style={{ padding: '14px', color: '#F8FAFC', fontWeight: 600 }}>4</td>
+                        <td style={{ padding: '14px', color: '#F8FAFC', fontWeight: 600 }}>{countSmishing}</td>
                         <td style={{ padding: '14px' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                             <div style={{ width: '80px', height: '4px', background: '#162035', borderRadius: '2px', overflow: 'hidden' }}>
-                              <div style={{ width: '25%', height: '100%', background: '#F59E0B' }} />
+                              <div style={{ width: `${pct(countSmishing)}%`, height: '100%', background: '#F59E0B' }} />
                             </div>
-                            <span style={{ fontSize: '11px', color: '#94A3B8' }}>25%</span>
+                            <span style={{ fontSize: '11px', color: '#94A3B8' }}>{pct(countSmishing)}%</span>
                           </div>
                         </td>
                         <td style={{ padding: '14px', color: '#94A3B8' }}>Anonymized</td>
@@ -937,13 +992,13 @@ export default function App() {
                           <span style={{ width: '8px', height: '8px', borderRadius: '2px', background: '#8B5CF6' }} />
                           Risky application
                         </td>
-                        <td style={{ padding: '14px', color: '#F8FAFC', fontWeight: 600 }}>2</td>
+                        <td style={{ padding: '14px', color: '#F8FAFC', fontWeight: 600 }}>{countRiskyApp}</td>
                         <td style={{ padding: '14px' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                             <div style={{ width: '80px', height: '4px', background: '#162035', borderRadius: '2px', overflow: 'hidden' }}>
-                              <div style={{ width: '12.5%', height: '100%', background: '#8B5CF6' }} />
+                              <div style={{ width: `${pct(countRiskyApp)}%`, height: '100%', background: '#8B5CF6' }} />
                             </div>
-                            <span style={{ fontSize: '11px', color: '#94A3B8' }}>12.5%</span>
+                            <span style={{ fontSize: '11px', color: '#94A3B8' }}>{pct(countRiskyApp)}%</span>
                           </div>
                         </td>
                         <td style={{ padding: '14px', color: '#94A3B8' }}>Anonymized</td>
@@ -955,13 +1010,13 @@ export default function App() {
                           <span style={{ width: '8px', height: '8px', borderRadius: '2px', background: '#10B981' }} />
                           Weak / rogue Wi-Fi
                         </td>
-                        <td style={{ padding: '14px', color: '#F8FAFC', fontWeight: 600 }}>4</td>
+                        <td style={{ padding: '14px', color: '#F8FAFC', fontWeight: 600 }}>{countWifi}</td>
                         <td style={{ padding: '14px' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                             <div style={{ width: '80px', height: '4px', background: '#162035', borderRadius: '2px', overflow: 'hidden' }}>
-                              <div style={{ width: '25%', height: '100%', background: '#10B981' }} />
+                              <div style={{ width: `${pct(countWifi)}%`, height: '100%', background: '#10B981' }} />
                             </div>
-                            <span style={{ fontSize: '11px', color: '#94A3B8' }}>25%</span>
+                            <span style={{ fontSize: '11px', color: '#94A3B8' }}>{pct(countWifi)}%</span>
                           </div>
                         </td>
                         <td style={{ padding: '14px', color: '#94A3B8' }}>Anonymized</td>
@@ -1002,44 +1057,40 @@ export default function App() {
                   </p>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                    <button
-                      onClick={handleSeedThreats}
-                      style={{
-                        padding: '9px 16px',
-                        borderRadius: '8px',
-                        background: 'rgba(16, 185, 129, 0.15)',
-                        border: '1px solid #10B981',
-                        color: '#10B981',
-                        fontSize: '12.5px',
-                        fontWeight: 600,
-                      }}
-                    >
-                      Seed / re-populate demo telemetry
-                    </button>
+                    {token && import.meta.env.MODE !== 'production' ? (
+                      <button
+                        onClick={handleSeedThreats}
+                        style={{
+                          padding: '9px 16px',
+                          borderRadius: '8px',
+                          background: 'rgba(16, 185, 129, 0.15)',
+                          border: '1px solid #10B981',
+                          color: '#10B981',
+                          fontSize: '12.5px',
+                          fontWeight: 600,
+                        }}
+                      >
+                        Seed / re-populate demo telemetry
+                      </button>
+                    ) : (
+                      <span style={{ fontSize: '12px', color: '#64748B' }}>
+                        {token ? 'Demo seeding is disabled in production builds.' : 'Sign in as Administrator (non-production) to seed demo data.'}
+                      </span>
+                    )}
                     <span style={{ fontSize: '11.5px', color: '#64748B' }}>
-                      {seedMessage || 'Updates the demonstration data.'}
+                      {seedMessage}
                     </span>
                   </div>
                 </div>
 
-                {/* Right Card: Default Admin Credentials */}
+                {/* Right Card: Admin Authentication Notice (no hardcoded credentials) */}
                 <div style={{ background: '#0D1322', border: '1px solid #151F33', borderRadius: '14px', padding: '22px' }}>
                   <div style={{ fontSize: '11px', fontWeight: 600, color: '#64748B', letterSpacing: '0.8px', marginBottom: '12px' }}>
-                    DEFAULT ADMIN CREDENTIALS
+                    SOC ADMINISTRATOR ACCESS
                   </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '12.5px' }}>
-                    <div style={{ display: 'flex', gap: '16px' }}>
-                      <span style={{ color: '#64748B', width: '70px' }}>Email</span>
-                      <span style={{ color: '#F8FAFC', fontFamily: 'monospace' }}>admin@securevault.local</span>
-                    </div>
-                    <div style={{ display: 'flex', gap: '16px' }}>
-                      <span style={{ color: '#64748B', width: '70px' }}>Password</span>
-                      <span style={{ color: '#F8FAFC', fontFamily: 'monospace' }}>Admin@SecureVault2026!</span>
-                    </div>
-                  </div>
-                  <div style={{ marginTop: '16px', fontSize: '11.5px', color: '#64748B' }}>
-                    For academic demonstration use only.
-                  </div>
+                  <p style={{ fontSize: '12.5px', color: '#94A3B8', lineHeight: 1.6 }}>
+                    Administrator credentials are configured securely via backend environment variables (<code>ADMIN_EMAIL</code> and bcrypt <code>ADMIN_PASSWORD_HASH</code>) and are never embedded in client code.
+                  </p>
                 </div>
               </div>
 
@@ -1193,13 +1244,13 @@ export default function App() {
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredThreats.map((threat) => {
+                      {filteredThreats.map((threat, idx) => {
                         const cat = getCategoryBadge(threat.threatCategory);
                         const sev = getSeverityBadge(threat.riskLevel);
-                        const { timeStr, dateStr } = formatTime(threat.createdAt);
+                        const { timeStr, dateStr } = formatTime(threat.createdAt || threat.reportedAt);
 
                         return (
-                          <tr key={threat._id || Math.random()} style={{ borderBottom: '1px solid #141C2E' }}>
+                          <tr key={threat._id || `threat-${idx}`} style={{ borderBottom: '1px solid #141C2E' }}>
                             {/* Category */}
                             <td style={{ padding: '14px' }}>
                               <span
@@ -1344,17 +1395,17 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Enterprise Device Registry & Account Recovery Table */}
+              {/* Registered Vault Accounts Table (Real DB fields only; zero-knowledge preserved) */}
               <div style={{ background: '#0D1322', border: '1px solid #151F33', borderRadius: '14px', padding: '22px', marginBottom: '24px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
                   <div>
-                    <h3 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF' }}>Registered Devices & Enterprise Recovery Console</h3>
+                    <h3 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF' }}>Registered Vault Accounts</h3>
                     <p style={{ fontSize: '12px', color: '#94A3B8', marginTop: '2px' }}>
-                      Cross-device authentication endpoints, device fingerprints, and lawful emergency password reset.
+                      Anonymized account metadata and encrypted blob counts. Admins have zero access to user vault keys or passwords.
                     </p>
                   </div>
                   <div style={{ fontSize: '12px', color: '#10B981', background: 'rgba(16, 185, 129, 0.1)', padding: '4px 10px', borderRadius: '6px', border: '1px solid rgba(16, 185, 129, 0.3)' }}>
-                    {users.length > 0 ? `${users.length} Account(s) Connected` : '1 Account Connected'}
+                    {users.length} Account(s) Registered
                   </div>
                 </div>
 
@@ -1363,67 +1414,34 @@ export default function App() {
                     <thead>
                       <tr style={{ color: '#64748B', borderBottom: '1px solid #141C2E', textAlign: 'left', fontSize: '11px', letterSpacing: '0.5px' }}>
                         <th style={{ padding: '12px 14px' }}>USER ACCOUNT</th>
-                        <th style={{ padding: '12px 14px' }}>CONNECTED DEVICE</th>
-                        <th style={{ padding: '12px 14px' }}>OS VERSION</th>
-                        <th style={{ padding: '12px 14px' }}>CLIENT IP</th>
+                        <th style={{ padding: '12px 14px' }}>CREATED AT</th>
                         <th style={{ padding: '12px 14px' }}>ENCRYPTED BLOBS</th>
-                        <th style={{ padding: '12px 14px' }}>ESCROW RECOVERY KEY</th>
                         <th style={{ padding: '12px 14px' }}>STATUS</th>
-                        <th style={{ padding: '12px 14px', textAlign: 'right' }}>ACTION</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {(users.length > 0 ? users : [
-                        {
-                          _id: 'usr_suleman_1',
-                          email: 'sulemansaqib243342@gmail.com',
-                          devices: [{ deviceName: "Suleman's Android Device", osVersion: 'Android 14 (API 34)', ipAddress: '192.168.100.103' }],
-                          totalVaultItems: stats?.totalVaultItems || 2,
-                          recoveryKey: 'REC-7F9A-B24C',
-                          accountStatus: 'ACTIVE'
-                        }
-                      ]).map((u) => {
-                        const dev = (u.devices && u.devices[0]) || { deviceName: "Suleman's Android Device", osVersion: 'Android 14', ipAddress: '192.168.100.103' };
-                        return (
+                      {users.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} style={{ padding: '20px 14px', textAlign: 'center', color: '#64748B' }}>
+                            {token ? 'No registered accounts found.' : 'Sign in as SOC Administrator to view registered accounts.'}
+                          </td>
+                        </tr>
+                      ) : (
+                        users.map((u) => (
                           <tr key={u._id} style={{ borderBottom: '1px solid #141C2E' }}>
                             <td style={{ padding: '14px', color: '#F8FAFC', fontWeight: 600 }}>{u.email}</td>
-                            <td style={{ padding: '14px', color: '#38BDF8' }}>{dev.deviceName}</td>
-                            <td style={{ padding: '14px', color: '#94A3B8' }}>{dev.osVersion}</td>
-                            <td style={{ padding: '14px', fontFamily: 'monospace', color: '#94A3B8' }}>{dev.ipAddress}</td>
-                            <td style={{ padding: '14px', color: '#F8FAFC', fontWeight: 600 }}>{u.totalVaultItems || 0} items</td>
-                            <td style={{ padding: '14px' }}>
-                              <span style={{ fontFamily: 'monospace', background: '#090D17', padding: '3px 8px', borderRadius: '4px', border: '1px solid #1C2740', color: '#F59E0B', fontSize: '11px' }}>
-                                {u.recoveryKey || 'REC-A891-B720'}
-                              </span>
+                            <td style={{ padding: '14px', color: '#94A3B8' }}>
+                              {u.createdAt ? new Date(u.createdAt).toLocaleDateString() : '—'}
                             </td>
+                            <td style={{ padding: '14px', color: '#F8FAFC', fontWeight: 600 }}>{u.totalVaultItems || 0} items</td>
                             <td style={{ padding: '14px' }}>
                               <span style={{ color: '#10B981', background: 'rgba(16, 185, 129, 0.1)', padding: '2px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 600 }}>
                                 {u.accountStatus || 'ACTIVE'}
                               </span>
                             </td>
-                            <td style={{ padding: '14px', textAlign: 'right' }}>
-                              <button
-                                onClick={() => {
-                                  setResetModalUser(u);
-                                  setResetResult(null);
-                                }}
-                                style={{
-                                  background: 'rgba(239, 68, 68, 0.15)',
-                                  color: '#EF4444',
-                                  border: '1px solid rgba(239, 68, 68, 0.4)',
-                                  padding: '5px 12px',
-                                  borderRadius: '6px',
-                                  fontSize: '11.5px',
-                                  fontWeight: 600,
-                                  cursor: 'pointer',
-                                }}
-                              >
-                                Emergency Reset
-                              </button>
-                            </td>
                           </tr>
-                        );
-                      })}
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -1454,7 +1472,7 @@ export default function App() {
                     'ac-jhbb52p-shard-00-00.zleomny.mongodb.net:27017 (Primary)',
                     'ac-jhbb52p-shard-00-01.zleomny.mongodb.net:27017 (Secondary)',
                     'ac-jhbb52p-shard-00-02.zleomny.mongodb.net:27017 (Secondary)',
-                  ].map((node, i) => (
+                  ].map((node) => (
                     <div
                       key={node}
                       style={{
@@ -1622,112 +1640,6 @@ export default function App() {
                 Sign In to SOC
               </button>
             </form>
-          </div>
-        </div>
-      )}
-      {/* ── EMERGENCY PASSWORD RESET MODAL ── */}
-      {resetModalUser && (
-        <div
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            background: 'rgba(0, 0, 0, 0.8)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-          }}
-        >
-          <div
-            style={{
-              background: '#0D1322',
-              border: '1px solid #151F33',
-              borderRadius: '16px',
-              padding: '28px',
-              width: '100%',
-              maxWidth: '460px',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <KeyRound size={20} color="#EF4444" />
-                <h3 style={{ fontSize: '17px', fontWeight: 700, color: '#FFFFFF' }}>Emergency Account Recovery</h3>
-              </div>
-              <button
-                onClick={() => setResetModalUser(null)}
-                style={{ background: 'transparent', border: 'none', color: '#64748B', fontSize: '18px', cursor: 'pointer' }}
-              >
-                ✕
-              </button>
-            </div>
-
-            <p style={{ fontSize: '12.5px', color: '#94A3B8', marginBottom: '16px', lineHeight: 1.5 }}>
-              Account recovery console for <strong>{resetModalUser.email}</strong>. This generates an authenticated temporary recovery secret and updates client hardware escrow.
-            </p>
-
-            {resetResult ? (
-              <div style={{ background: '#090D17', border: '1px solid #10B981', borderRadius: '10px', padding: '16px', marginBottom: '16px' }}>
-                <div style={{ color: '#10B981', fontWeight: 700, fontSize: '13px', marginBottom: '10px' }}>
-                  ✓ Recovery Credentials Successfully Generated:
-                </div>
-                <div style={{ fontSize: '12px', color: '#94A3B8', marginBottom: '6px' }}>
-                  Temporary Password:
-                </div>
-                <div style={{ fontFamily: 'monospace', background: '#06090F', color: '#38BDF8', padding: '8px 12px', borderRadius: '6px', fontSize: '14px', fontWeight: 600, marginBottom: '12px' }}>
-                  {resetResult.temporaryPassword}
-                </div>
-                <div style={{ fontSize: '12px', color: '#94A3B8', marginBottom: '6px' }}>
-                  New Escrow Recovery Token:
-                </div>
-                <div style={{ fontFamily: 'monospace', background: '#06090F', color: '#F59E0B', padding: '8px 12px', borderRadius: '6px', fontSize: '13px', fontWeight: 600 }}>
-                  {resetResult.newRecoveryKey}
-                </div>
-              </div>
-            ) : (
-              <div style={{ background: '#090D17', border: '1px solid #1C2740', borderRadius: '10px', padding: '16px', marginBottom: '16px' }}>
-                <div style={{ fontSize: '12px', color: '#64748B', marginBottom: '4px' }}>CURRENT ESCROW RECOVERY TOKEN:</div>
-                <div style={{ fontFamily: 'monospace', color: '#F59E0B', fontSize: '14px', fontWeight: 600 }}>
-                  {resetModalUser.recoveryKey || 'REC-7F9A-B24C'}
-                </div>
-              </div>
-            )}
-
-            <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
-              <button
-                onClick={() => setResetModalUser(null)}
-                style={{
-                  padding: '9px 16px',
-                  background: '#162035',
-                  border: '1px solid #1C2740',
-                  borderRadius: '8px',
-                  color: '#94A3B8',
-                  fontSize: '13px',
-                  cursor: 'pointer',
-                }}
-              >
-                Close
-              </button>
-              {!resetResult && (
-                <button
-                  onClick={() => handleResetPassword(resetModalUser._id)}
-                  style={{
-                    padding: '9px 18px',
-                    background: '#EF4444',
-                    border: 'none',
-                    borderRadius: '8px',
-                    color: '#FFFFFF',
-                    fontWeight: 700,
-                    fontSize: '13px',
-                    cursor: 'pointer',
-                  }}
-                >
-                  Generate Reset Token
-                </button>
-              )}
-            </div>
           </div>
         </div>
       )}

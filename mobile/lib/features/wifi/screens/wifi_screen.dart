@@ -47,6 +47,35 @@ class _WifiScreenState extends State<WifiScreen> {
     return Icons.wifi_1_bar;
   }
 
+  Widget _buildAlertBanner(IconData icon, String title, String body, Color color) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withValues(alpha: 0.6)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: color, size: 22),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 13.5)),
+                const SizedBox(height: 3),
+                Text(body, style: const TextStyle(color: AppColors.textPrimary, fontSize: 12, height: 1.35)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -103,6 +132,41 @@ class _WifiScreenState extends State<WifiScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (provider.locationPermissionDenied)
+                    _buildAlertBanner(
+                      Icons.location_off,
+                      'Location Permission Denied',
+                      'Android requires Location permission to read Wi-Fi SSIDs and scan nearby access points.',
+                      AppColors.warning,
+                    ),
+                  if (provider.scanThrottled)
+                    _buildAlertBanner(
+                      Icons.hourglass_bottom,
+                      'Android Wi-Fi Scan Throttled',
+                      'Android 10+ limits Wi-Fi scans. Security capabilities for cached/fallback entries are marked Unknown.',
+                      AppColors.warning,
+                    ),
+                  if (provider.evilTwinResult.detected)
+                    _buildAlertBanner(
+                      Icons.warning_amber_rounded,
+                      'Possible Evil-Twin Indication',
+                      provider.evilTwinResult.reason ?? 'Conflicting security types detected for the same SSID (indication only, not proof).',
+                      AppColors.danger,
+                    ),
+                  if (provider.gatewayOrDnsChanged)
+                    _buildAlertBanner(
+                      Icons.router,
+                      'Gateway / DNS Changed',
+                      provider.gatewayChangeWarning ?? 'Network gateway or DNS changed since last connection.',
+                      AppColors.danger,
+                    ),
+                  if (provider.tlsAnomalyDetected)
+                    _buildAlertBanner(
+                      Icons.https_outlined,
+                      'HTTPS Certificate Anomaly',
+                      provider.tlsWarning ?? 'TLS handshake anomaly detected on this network.',
+                      AppColors.danger,
+                    ),
                   if (active != null && active.connected) ...[
                     // ── Active Connection Card ──
                     _buildActiveWifiCard(active),

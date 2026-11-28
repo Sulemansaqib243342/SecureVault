@@ -13,11 +13,7 @@ const vaultItemSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
-    title: {
-      type: String,
-      default: 'Item',
-    },
-    // Zero-Knowledge Encrypted Payload (Server CANNOT decrypt this)
+    // Zero-Knowledge Encrypted Payload (Server CANNOT decrypt this; title & itemType live inside ciphertext)
     ciphertext: {
       type: String,
       required: true,
@@ -29,11 +25,6 @@ const vaultItemSchema = new mongoose.Schema(
     authTag: {
       type: String,
       required: true,
-    },
-    itemType: {
-      type: String,
-      enum: ['login', 'card', 'note', 'identity'],
-      default: 'login',
     },
     version: {
       type: Number,

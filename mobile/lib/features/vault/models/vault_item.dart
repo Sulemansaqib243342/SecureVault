@@ -2,13 +2,12 @@
 // VaultItem & DecryptedVaultData Models
 //
 // WHY:
-// 1. VaultItem represents the record as stored in the local SQLite
-//    database and sent to the cloud backend. Notice that sensitive fields
-//    (password, card numbers, notes) DO NOT exist as plain columns.
-//    Only encryptedData (Base64), iv, and authTag are stored.
+// 1. Zero-Metadata Leakage: Sensitive fields AND metadata (`title`, `itemType`)
+//    are encrypted inside `encryptedData` (AES-256-GCM ciphertext). Neither
+//    the local SQLite database nor MongoDB stores plaintext titles or item types.
 //
 // 2. DecryptedVaultData represents the plaintext record in RAM only
-//    after successful decryption with the Master Encryption Key.
+//    after successful decryption with the HKDF-derived Master Encryption Key.
 // ============================================
 
 import 'dart:convert';
@@ -34,6 +33,10 @@ enum VaultItemType {
 
 /// Decrypted plaintext payload that exists only in memory (RAM)
 class DecryptedVaultData {
+  // Encrypted metadata (never stored in plaintext on disk or server)
+  final String? title;
+  final VaultItemType? itemType;
+
   // Login fields
   final String? username;
   final String? password;
@@ -49,6 +52,8 @@ class DecryptedVaultData {
   final String? notes;
 
   const DecryptedVaultData({
+    this.title,
+    this.itemType,
     this.username,
     this.password,
     this.websiteUrl,
@@ -59,7 +64,27 @@ class DecryptedVaultData {
     this.notes,
   });
 
+  DecryptedVaultData copyWith({
+    String? title,
+    VaultItemType? itemType,
+  }) {
+    return DecryptedVaultData(
+      title: title ?? this.title,
+      itemType: itemType ?? this.itemType,
+      username: username,
+      password: password,
+      websiteUrl: websiteUrl,
+      cardHolder: cardHolder,
+      cardNumber: cardNumber,
+      expiryDate: expiryDate,
+      cvv: cvv,
+      notes: notes,
+    );
+  }
+
   Map<String, dynamic> toMap() => {
+    if (title != null) 'title': title,
+    if (itemType != null) 'itemType': itemType!.code,
     if (username != null) 'username': username,
     if (password != null) 'password': password,
     if (websiteUrl != null) 'websiteUrl': websiteUrl,
@@ -71,6 +96,10 @@ class DecryptedVaultData {
   };
 
   factory DecryptedVaultData.fromMap(Map<String, dynamic> map) => DecryptedVaultData(
+    title: map['title'] as String?,
+    itemType: map['itemType'] != null
+        ? VaultItemType.fromCode((map['itemType'] as num).toInt())
+        : null,
     username: map['username'] as String?,
     password: map['password'] as String?,
     websiteUrl: map['websiteUrl'] as String?,
@@ -86,12 +115,13 @@ class DecryptedVaultData {
       DecryptedVaultData.fromMap(jsonDecode(jsonStr) as Map<String, dynamic>);
 }
 
-/// Vault item model as persisted in SQLite and synchronized with server
+/// Vault item model as persisted in SQLite and synchronized with server.
+/// On disk and on the wire, only `id`, ciphertext, IV, authTag, and sync metadata exist.
 class VaultItem {
   final String id;                  // UUID v4
-  final String title;               // Plain title (e.g., "Google", "Meezan Bank")
-  final VaultItemType type;         // 1 = Login, 2 = Card, 3 = Note
-  final String encryptedData;       // Base64 AES-256-GCM ciphertext of JSON
+  final String title;               // In-memory decrypted title (never persisted in plaintext)
+  final VaultItemType type;         // In-memory decrypted type (never persisted in plaintext)
+  final String encryptedData;       // Base64 AES-256-GCM ciphertext of JSON (includes title + type)
   final String iv;                  // Base64 12-byte initialization vector
   final String authTag;             // Base64 16-byte GCM authentication tag
   final int version;                // Monotonically increasing sync counter
@@ -104,8 +134,8 @@ class VaultItem {
 
   const VaultItem({
     required this.id,
-    required this.title,
-    required this.type,
+    this.title = 'Encrypted Item',
+    this.type = VaultItemType.login,
     required this.encryptedData,
     required this.iv,
     required this.authTag,
@@ -116,7 +146,7 @@ class VaultItem {
     this.decryptedData,
   });
 
-  /// Factory to create and encrypt a new item with the Master Key
+  /// Factory to create and encrypt a new item (including title & type) with the MEK
   static Future<VaultItem> createEncrypted({
     required String title,
     required VaultItemType type,
@@ -124,7 +154,8 @@ class VaultItem {
     required dynamic secretKey, // SecretKey from cryptography package
   }) async {
     const uuid = Uuid();
-    final jsonPlaintext = data.toJson();
+    final fullData = data.copyWith(title: title, itemType: type);
+    final jsonPlaintext = fullData.toJson();
 
     final payload = await VaultCrypto.encrypt(
       plaintext: jsonPlaintext,
@@ -144,7 +175,7 @@ class VaultItem {
       clientUpdatedAt: now,
       isDeleted: false,
       isSynced: false,
-      decryptedData: data,
+      decryptedData: fullData,
     );
   }
 
@@ -154,7 +185,8 @@ class VaultItem {
     required DecryptedVaultData data,
     required dynamic secretKey,
   }) async {
-    final jsonPlaintext = data.toJson();
+    final fullData = data.copyWith(title: title, itemType: type);
+    final jsonPlaintext = fullData.toJson();
     final payload = await VaultCrypto.encrypt(
       plaintext: jsonPlaintext,
       secretKey: secretKey,
@@ -173,11 +205,11 @@ class VaultItem {
       clientUpdatedAt: now,
       isDeleted: false,
       isSynced: false,
-      decryptedData: data,
+      decryptedData: fullData,
     );
   }
 
-  /// Decrypts the encrypted payload and returns a new VaultItem with populated decryptedData
+  /// Decrypts the encrypted payload and populates in-memory title, type, and decryptedData
   Future<VaultItem> decryptWithKey(dynamic secretKey) async {
     try {
       final decryptedJson = await VaultCrypto.decrypt(
@@ -190,7 +222,11 @@ class VaultItem {
       );
 
       final data = DecryptedVaultData.fromJson(decryptedJson);
-      return copyWith(decryptedData: data);
+      return copyWith(
+        title: data.title ?? title,
+        type: data.itemType ?? type,
+        decryptedData: data,
+      );
     } catch (e) {
       // In case of integrity failure or wrong key
       return this;
@@ -224,10 +260,9 @@ class VaultItem {
     );
   }
 
+  /// Persists ONLY ciphertext and sync metadata to SQLite (zero plaintext metadata).
   Map<String, dynamic> toSqliteMap() => {
     'id': id,
-    'title': title,
-    'type': type.code,
     'encryptedData': encryptedData,
     'iv': iv,
     'authTag': authTag,
@@ -239,8 +274,10 @@ class VaultItem {
 
   factory VaultItem.fromSqliteMap(Map<String, dynamic> map) => VaultItem(
     id: map['id'] as String,
-    title: map['title'] as String,
-    type: VaultItemType.fromCode(map['type'] as int),
+    title: (map['title'] as String?) ?? 'Encrypted Item',
+    type: map['type'] != null
+        ? VaultItemType.fromCode(map['type'] as int)
+        : VaultItemType.login,
     encryptedData: map['encryptedData'] as String,
     iv: map['iv'] as String,
     authTag: map['authTag'] as String,

@@ -1,0 +1,10 @@
+{
+  "perDangerousPermission": 10,
+  "smsAccess": 30,
+  "spywareCombo": 35,
+  "micOrCamera": 15,
+  "contactsInternet": 25,
+  "overlay": 30,
+  "systemAppMultiplier": 0.2,
+  "playStoreMultiplier": 0.4
+}

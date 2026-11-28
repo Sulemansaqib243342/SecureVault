@@ -4,26 +4,21 @@
 // CRYPTOGRAPHIC DECISIONS & WHY:
 // 1. Argon2id KDF:
 //    - Password-hashing competition winner (RFC 9106).
-//    - Combines Argon2d (data-dependent, GPU/ASIC resistant) and
-//      Argon2i (data-independent, side-channel resistant).
-//    - 64 MB memory cost + 2 iterations + 2 parallelism makes brute-force
-//      cracking economically infeasible on consumer hardware.
+//    - 64 MB memory cost + 2 iterations + 2 parallelism makes offline
+//      brute-force cracking economically infeasible on consumer hardware.
 //
-// 2. AES-256-GCM (Galois/Counter Mode):
+// 2. HKDF-SHA256 Key Separation:
+//    - The Argon2id output is never used directly for both encryption and
+//      local verification. Instead, HKDF-SHA256 derives two domain-separated
+//      256-bit subkeys using distinct `info` strings:
+//      a) Master Encryption Key (MEK, info: 'SecureVault-MEK-v1')
+//      b) Local Verifier Key (VK, info: 'SecureVault-Verifier-v1')
+//      Compromising or computing the verifier never reveals the MEK.
+//
+// 3. AES-256-GCM (Galois/Counter Mode):
 //    - Authenticated Encryption with Associated Data (AEAD).
-//    - Unlike CBC, GCM mode computes a 128-bit authentication tag (MAC)
-//      simultaneously with encryption. If any bit of ciphertext or IV is
-//      altered in MongoDB or in transit, decryption immediately fails.
-//    - 96-bit (12-byte) initialization vector (IV) is cryptographically
-//      generated with Random.secure() freshly for every single encryption.
-//      Reusing an IV in GCM destroys authenticity; our engine generates a
-//      guaranteed fresh IV per operation.
-//
-// 3. Key Separation (Master Key vs Auth Key):
-//    - The derived Master Key is split using HKDF-SHA256 into:
-//      a) Master Encryption Key (MEK) — used strictly for vault items on device.
-//      b) Auth Key (AK) — hashed with SHA-256 and sent to the server for login.
-//      This guarantees the server NEVER has the key needed to decrypt vault items!
+//    - 128-bit authentication tag detects any tampering in SQLite or MongoDB.
+//    - Fresh 96-bit (12-byte) IV generated per encryption operation.
 // ============================================
 
 import 'dart:convert';
@@ -58,11 +53,23 @@ class EncryptedPayload {
   );
 }
 
+/// Domain-separated subkeys derived via HKDF-SHA256 from Argon2id output
+class DerivedVaultKeys {
+  final SecretKey encryptionKey;
+  final SecretKey verifierKey;
+
+  const DerivedVaultKeys({
+    required this.encryptionKey,
+    required this.verifierKey,
+  });
+}
+
 class VaultCrypto {
   VaultCrypto._();
 
-  // Cryptographic primitives
+  static const String verifierV2Prefix = 'hkdf_v1:';
   static final _aesGcm = AesGcm.with256bits();
+  static final _hkdf = Hkdf(hmac: Hmac.sha256(), outputLength: 32);
 
   /// Generates a cryptographically secure random salt (default 16 bytes = 128 bits)
   static Uint8List generateSalt([int length = 16]) {
@@ -91,6 +98,39 @@ class VaultCrypto {
       password: masterPassword,
       nonce: salt,
     );
+  }
+
+  /// Splits the Argon2id master secret into domain-separated subkeys via HKDF-SHA256.
+  /// WHY: Ensures the local password verifier key and the AES-GCM encryption key
+  /// are cryptographically independent (RFC 5869).
+  static Future<DerivedVaultKeys> deriveSubkeys({
+    required SecretKey argon2Output,
+    required Uint8List salt,
+  }) async {
+    final encryptionKey = await _hkdf.deriveKey(
+      secretKey: argon2Output,
+      nonce: salt,
+      info: utf8.encode('SecureVault-MEK-v1'),
+    );
+    final verifierKey = await _hkdf.deriveKey(
+      secretKey: argon2Output,
+      nonce: salt,
+      info: utf8.encode('SecureVault-Verifier-v1'),
+    );
+    return DerivedVaultKeys(
+      encryptionKey: encryptionKey,
+      verifierKey: verifierKey,
+    );
+  }
+
+  /// Computes the versioned HKDF-derived local password verifier.
+  static Future<String> computeVerifier({
+    required SecretKey verifierKey,
+    required Uint8List salt,
+  }) async {
+    final bytes = await verifierKey.extractBytes();
+    final digest = sha256Hash('${base64Encode(bytes)}:${base64Encode(salt)}');
+    return '$verifierV2Prefix$digest';
   }
 
   /// Fast fallback KDF for low-memory environments (PBKDF2 with 100,000 iterations)
@@ -155,7 +195,7 @@ class VaultCrypto {
     return utf8.decode(decryptedBytes);
   }
 
-  /// Computes SHA-256 hash of a string (used for password verifier / authentication)
+  /// Computes SHA-256 hash of a string
   static String sha256Hash(String input) {
     final bytes = utf8.encode(input);
     final digest = crypto.sha256.convert(bytes);

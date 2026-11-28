@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Optional on-device SMS smishing scanner (opt-in only; Play Store restricted permission) -->
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
 
     <application
         android:label="SecureVault"

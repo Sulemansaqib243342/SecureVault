@@ -4,8 +4,9 @@
 // WHY:
 // 1. Offline-First: The user can access and search credentials
 //    without any network connectivity.
-// 2. Security: The SQLite database stores only ciphertext, IVs,
-//    and auth tags. Plaintext credentials are NEVER written to the database.
+// 2. Zero-Metadata Persistence: Schema v2 stores ONLY ciphertext, IVs,
+//    auth tags, and sync metadata. Plaintext titles, item types, and
+//    credentials NEVER exist in SQLite columns.
 // 3. Tombstone Deletion: Deleted items are marked isDeleted=1 so the
 //    deletion can be propagated to the backend server during sync.
 // ============================================
@@ -32,8 +33,9 @@ class VaultDatabase {
 
     return await openDatabase(
       path,
-      version: 1,
+      version: 2,
       onCreate: _createDB,
+      onUpgrade: _upgradeDB,
     );
   }
 
@@ -41,8 +43,6 @@ class VaultDatabase {
     await db.execute('''
       CREATE TABLE vault_items (
         id TEXT PRIMARY KEY,
-        title TEXT NOT NULL,
-        type INTEGER NOT NULL,
         encryptedData TEXT NOT NULL,
         iv TEXT NOT NULL,
         authTag TEXT NOT NULL,
@@ -53,10 +53,40 @@ class VaultDatabase {
       )
     ''');
 
-    // Index for quick querying of active non-deleted items
     await db.execute(
-      'CREATE INDEX idx_vault_active ON vault_items (isDeleted, type)',
+      'CREATE INDEX idx_vault_active ON vault_items (isDeleted, clientUpdatedAt)',
     );
+  }
+
+  /// Migrates v1 databases (which had plaintext `title` and `type` columns)
+  /// to v2 (zero plaintext metadata columns).
+  Future<void> _upgradeDB(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      await db.execute('''
+        CREATE TABLE vault_items_v2 (
+          id TEXT PRIMARY KEY,
+          encryptedData TEXT NOT NULL,
+          iv TEXT NOT NULL,
+          authTag TEXT NOT NULL,
+          version INTEGER NOT NULL DEFAULT 1,
+          clientUpdatedAt INTEGER NOT NULL,
+          isDeleted INTEGER NOT NULL DEFAULT 0,
+          isSynced INTEGER NOT NULL DEFAULT 0
+        )
+      ''');
+
+      await db.execute('''
+        INSERT INTO vault_items_v2 (id, encryptedData, iv, authTag, version, clientUpdatedAt, isDeleted, isSynced)
+        SELECT id, encryptedData, iv, authTag, version, clientUpdatedAt, isDeleted, isSynced
+        FROM vault_items
+      ''');
+
+      await db.execute('DROP TABLE vault_items');
+      await db.execute('ALTER TABLE vault_items_v2 RENAME TO vault_items');
+      await db.execute(
+        'CREATE INDEX idx_vault_active ON vault_items (isDeleted, clientUpdatedAt)',
+      );
+    }
   }
 
   /// Inserts or replaces a vault item
@@ -88,7 +118,7 @@ class VaultDatabase {
       'vault_items',
       {
         'isDeleted': 1,
-        'isSynced': 0, // Needs sync to propagate deletion
+        'isSynced': 0,
         'clientUpdatedAt': now,
       },
       where: 'id = ?',
@@ -132,7 +162,7 @@ class VaultDatabase {
     return result.map((json) => VaultItem.fromSqliteMap(json)).toList();
   }
 
-  /// Fetches all unsynced items (for sync with Node.js backend in Phase 4)
+  /// Fetches all unsynced items for cloud sync
   Future<List<VaultItem>> getUnsyncedItems() async {
     final db = await instance.database;
     final result = await db.query(

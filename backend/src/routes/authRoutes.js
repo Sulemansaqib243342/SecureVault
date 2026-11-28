@@ -7,7 +7,8 @@ const { authLimiter } = require('../middleware/rateLimiter');
 router.post('/register', authLimiter, authController.register);
 router.post('/login', authLimiter, authController.login);
 router.post('/google', authLimiter, authController.googleAuth);
-router.post('/refresh', authController.refreshToken);
+// WHY: Rate limit refresh endpoint to prevent token-guessing / DoS against DB lookups.
+router.post('/refresh', authLimiter, authController.refreshToken);
 router.post('/logout', authController.logout);
 
 module.exports = router;

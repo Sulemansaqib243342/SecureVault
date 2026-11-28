@@ -1,11 +1,11 @@
 // ============================================
 // SecurityScoreBreakdown — Comprehensive Aggregated Security Model
-// Calculates weighted device security score (0-100) across 5 core pillars:
-// 1. Password Vault & Cryptography (30 pts)
+// Calculates weighted device security score (0-100) across 5 real-signal pillars:
+// 1. Password Vault & Hygiene (30 pts)
 // 2. App Permissions Hygiene (25 pts)
 // 3. Wi-Fi & Network Security (20 pts)
 // 4. Phishing & Threat Awareness (15 pts)
-// 5. System Hardening & Keystore Integration (10 pts)
+// 5. System Hardening & Auto-Lock (10 pts)
 // ============================================
 
 enum SecurityGrade {
@@ -69,6 +69,8 @@ class SecurityScoreBreakdown {
     required bool isBiometricEnabled,
     required int vaultItemsCount,
     required int pwnedPasswordsCount,
+    int weakPasswordsCount = 0,
+    int reusedPasswordsCount = 0,
     required int totalAuditedApps,
     required int criticalAppsCount,
     required int highRiskAppsCount,
@@ -77,23 +79,35 @@ class SecurityScoreBreakdown {
     required bool isWifiWep,
     required bool isCaptivePortal,
     required bool isDnsSuspicious,
+    bool isEvilTwinDetected = false,
+    bool isTlsAnomalyDetected = false,
+    bool isPhishingBlocklistLoaded = false,
+    bool isSmsScannerEnabled = false,
+    int recentPhishingThreatsCount = 0,
     required bool hasFlagSecure,
     required bool hasClipboardProtection,
   }) {
     // ── 1. Password Vault Pillar (Max 30) ──
     int vScore = 0;
-    if (isMasterPasswordSet) vScore += 15;
-    if (isBiometricEnabled) vScore += 5;
-    if (vaultItemsCount > 0) vScore += 5;
-    if (pwnedPasswordsCount == 0 && vaultItemsCount > 0) {
-      vScore += 5;
-    } else if (pwnedPasswordsCount > 0) {
-      vScore -= (pwnedPasswordsCount * 3).clamp(0, 10);
+    if (isMasterPasswordSet) vScore += 12;
+    if (isBiometricEnabled) vScore += 4;
+    if (vaultItemsCount > 0) vScore += 4;
+    if (vaultItemsCount > 0 &&
+        pwnedPasswordsCount == 0 &&
+        reusedPasswordsCount == 0 &&
+        weakPasswordsCount == 0) {
+      vScore += 10;
+    } else if (vaultItemsCount > 0) {
+      int hygiene = 10;
+      hygiene -= (pwnedPasswordsCount * 4);
+      hygiene -= (reusedPasswordsCount * 2);
+      hygiene -= (weakPasswordsCount * 2);
+      vScore += hygiene.clamp(0, 10);
     }
     vScore = vScore.clamp(0, 30);
 
     // ── 2. App Permissions Pillar (Max 25) ──
-    int pScore = 25;
+    int pScore = totalAuditedApps == 0 ? 15 : 25;
     pScore -= (criticalAppsCount * 8);
     pScore -= (highRiskAppsCount * 4);
     pScore = pScore.clamp(0, 25);
@@ -105,12 +119,23 @@ class SecurityScoreBreakdown {
       if (isWifiWep) wScore -= 12;
       if (isCaptivePortal) wScore -= 5;
       if (isDnsSuspicious) wScore -= 6;
+      if (isEvilTwinDetected) wScore -= 6;
+      if (isTlsAnomalyDetected) wScore -= 8;
     }
     wScore = wScore.clamp(0, 20);
 
-    // ── 4. Phishing & Threat Awareness (Max 15) ──
-    // Constant high score since scanner is integrated and heuristic rules are active
-    const phScore = 15;
+    // ── 4. Phishing & Threat Awareness Pillar (Max 15) ──
+    // Real signals: OpenPhish local feed (+5), active URL/SMS protection (+5),
+    // and clean threat posture (+5 minus recent dangerous phishing detections).
+    int phScore = 5; // Baseline on-device heuristic engine
+    if (isPhishingBlocklistLoaded) phScore += 5;
+    if (isSmsScannerEnabled) phScore += 3;
+    if (recentPhishingThreatsCount == 0) {
+      phScore += 2;
+    } else {
+      phScore -= (recentPhishingThreatsCount * 3).clamp(0, 8);
+    }
+    phScore = phScore.clamp(0, 15);
 
     // ── 5. System Hardening Pillar (Max 10) ──
     int hScore = 0;
@@ -155,6 +180,18 @@ class SecurityScoreBreakdown {
       );
     }
 
+    if (reusedPasswordsCount > 0 || weakPasswordsCount > 0) {
+      issues.add(
+        SecurityIssue(
+          title: 'Weak or Reused Vault Passwords',
+          description: '$reusedPasswordsCount reused and $weakPasswordsCount weak password(s) found.',
+          severity: IssueSeverity.high,
+          actionRoute: '/tools/breach',
+          actionLabel: 'Fix Passwords',
+        ),
+      );
+    }
+
     if (criticalAppsCount > 0) {
       issues.add(
         SecurityIssue(
@@ -177,11 +214,12 @@ class SecurityScoreBreakdown {
           actionLabel: 'Inspect Wi-Fi',
         ),
       );
-    } else if (isWifiConnected && (isCaptivePortal || isDnsSuspicious)) {
+    } else if (isWifiConnected &&
+        (isCaptivePortal || isDnsSuspicious || isEvilTwinDetected || isTlsAnomalyDetected)) {
       issues.add(
         const SecurityIssue(
           title: 'Network Interception or DNS Warning',
-          description: 'Captive portal or non-standard DNS server detected.',
+          description: 'Captive portal, DNS anomaly, Evil-Twin indication, or TLS error detected.',
           severity: IssueSeverity.medium,
           actionRoute: '/tools/wifi',
           actionLabel: 'Inspect Wi-Fi',
@@ -193,7 +231,7 @@ class SecurityScoreBreakdown {
       issues.add(
         const SecurityIssue(
           title: 'Biometric Unlock Disabled',
-          description: 'Enable Android BiometricPrompt for seamless hardware-backed unlock.',
+          description: 'Enable opt-in fingerprint unlock in Settings for faster vault access.',
           severity: IssueSeverity.low,
           actionRoute: '/settings',
           actionLabel: 'Enable Biometrics',

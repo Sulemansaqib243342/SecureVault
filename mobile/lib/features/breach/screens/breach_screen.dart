@@ -679,136 +679,182 @@ class _BreachScreenState extends State<BreachScreen>
                 ),
 
               if (results.isNotEmpty) ...[
+                const Text(
+                  'Audit Results',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                // 3-category summary cards: Leaked / Reused / Weak
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text(
-                      'Audit Results',
-                      style: TextStyle(
-                        color: AppColors.textPrimary,
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
+                    _buildAuditSummaryChip(
+                      'Leaked',
+                      provider.pwnedVaultItemsCount,
+                      AppColors.danger,
                     ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: provider.pwnedVaultItemsCount > 0
-                            ? AppColors.danger.withValues(alpha: 0.2)
-                            : AppColors.safe.withValues(alpha: 0.2),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        '${provider.pwnedVaultItemsCount} Compromised',
-                        style: TextStyle(
-                          color: provider.pwnedVaultItemsCount > 0
-                              ? AppColors.danger
-                              : AppColors.safe,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 13,
-                        ),
-                      ),
+                    const SizedBox(width: 8),
+                    _buildAuditSummaryChip(
+                      'Reused',
+                      provider.reusedVaultItemsCount,
+                      AppColors.warning,
+                    ),
+                    const SizedBox(width: 8),
+                    _buildAuditSummaryChip(
+                      'Weak',
+                      provider.weakVaultItemsCount,
+                      Colors.orangeAccent,
                     ),
                   ],
                 ),
                 const SizedBox(height: 14),
                 ...results.map(
-                  (r) => Container(
-                    margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: AppColors.surface,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: r.isPwned
-                            ? AppColors.danger
-                            : AppColors.cardBorder,
+                  (r) {
+                    final hasIssue = r.isPwned || r.isReused || r.isWeak;
+                    final borderColor = r.isPwned
+                        ? AppColors.danger
+                        : (r.isReused || r.isWeak)
+                            ? AppColors.warning
+                            : AppColors.cardBorder;
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: AppColors.surface,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: borderColor),
                       ),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          r.isPwned
-                              ? Icons.warning_amber
-                              : Icons.check_circle_outline,
-                          color:
-                              r.isPwned ? AppColors.danger : AppColors.safe,
-                          size: 32,
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                r.title,
-                                style: const TextStyle(
-                                  color: AppColors.textPrimary,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 15,
-                                ),
-                              ),
-                              if (r.username.isNotEmpty)
-                                Text(
-                                  r.username,
-                                  style: const TextStyle(
-                                    color: AppColors.textSecondary,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                            ],
+                      child: Row(
+                        children: [
+                          Icon(
+                            hasIssue
+                                ? Icons.warning_amber
+                                : Icons.check_circle_outline,
+                            color: r.isPwned
+                                ? AppColors.danger
+                                : hasIssue
+                                    ? AppColors.warning
+                                    : AppColors.safe,
+                            size: 30,
                           ),
-                        ),
-                        if (r.isPwned)
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 8, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color:
-                                      AppColors.danger.withValues(alpha: 0.2),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  'LEAKED',
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  r.title,
                                   style: const TextStyle(
-                                    color: AppColors.danger,
-                                    fontSize: 11,
+                                    color: AppColors.textPrimary,
                                     fontWeight: FontWeight.bold,
+                                    fontSize: 15,
                                   ),
                                 ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                '${NumberFormat('#,###').format(r.breachCount)}x',
-                                style: const TextStyle(
-                                  color: AppColors.textHint,
-                                  fontSize: 11,
-                                ),
-                              ),
-                            ],
-                          )
-                        else
-                          const Text(
-                            'SAFE',
-                            style: TextStyle(
-                              color: AppColors.safe,
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
+                                if (r.username.isNotEmpty)
+                                  Text(
+                                    r.username,
+                                    style: const TextStyle(
+                                      color: AppColors.textSecondary,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                if (hasIssue) ...[
+                                  const SizedBox(height: 6),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    children: [
+                                      if (r.isPwned)
+                                        _buildIssueTag(
+                                          'LEAKED (${NumberFormat('#,###').format(r.breachCount)}x)',
+                                          AppColors.danger,
+                                        ),
+                                      if (r.isReused)
+                                        _buildIssueTag('REUSED', AppColors.warning),
+                                      if (r.isWeak)
+                                        _buildIssueTag('WEAK', Colors.orangeAccent),
+                                    ],
+                                  ),
+                                ],
+                              ],
                             ),
                           ),
-                      ],
-                    ),
-                  ),
+                          if (!hasIssue)
+                            const Text(
+                              'SAFE',
+                              style: TextStyle(
+                                color: AppColors.safe,
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
               ],
             ],
           ),
         );
       },
+    );
+  }
+
+  Widget _buildAuditSummaryChip(String label, int count, Color color) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+        decoration: BoxDecoration(
+          color: (count > 0 ? color : AppColors.safe).withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: (count > 0 ? color : AppColors.safe).withValues(alpha: 0.4),
+          ),
+        ),
+        child: Column(
+          children: [
+            Text(
+              '$count',
+              style: TextStyle(
+                color: count > 0 ? color : AppColors.safe,
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildIssueTag(String text, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.18),
+        borderRadius: BorderRadius.circular(5),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          color: color,
+          fontSize: 10.5,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
     );
   }
 }

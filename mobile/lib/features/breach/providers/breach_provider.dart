@@ -1,10 +1,13 @@
 // ============================================
 // BreachProvider — State management for Breach Checker
 // Handles k-Anonymity HIBP password checks, email checks,
-// and automated full-vault password auditing.
+// and automated full-vault auditing (Leaked + Reused + Weak).
 // ============================================
 
+import 'dart:convert';
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/foundation.dart';
+import '../../../core/utils/password_generator.dart';
 import '../../vault/providers/vault_provider.dart';
 import '../../vault/models/vault_item.dart';
 import '../services/hibp_service.dart';
@@ -15,6 +18,9 @@ class VaultItemBreachReport {
   final String username;
   final bool isPwned;
   final int breachCount;
+  final bool isWeak;
+  final bool isReused;
+  final PasswordStrengthLabel strengthLabel;
 
   VaultItemBreachReport({
     required this.item,
@@ -22,6 +28,9 @@ class VaultItemBreachReport {
     required this.username,
     required this.isPwned,
     required this.breachCount,
+    this.isWeak = false,
+    this.isReused = false,
+    this.strengthLabel = PasswordStrengthLabel.strong,
   });
 }
 
@@ -62,6 +71,31 @@ class BreachProvider extends ChangeNotifier {
 
   int get pwnedVaultItemsCount =>
       _vaultAuditResults.where((r) => r.isPwned).length;
+  int get reusedVaultItemsCount =>
+      _vaultAuditResults.where((r) => r.isReused).length;
+  int get weakVaultItemsCount =>
+      _vaultAuditResults.where((r) => r.isWeak).length;
+
+  /// Pure in-memory helper to detect reused passwords via SHA-256 digests.
+  /// WHY: Comparing SHA-256 hashes in RAM avoids keeping extra plaintext maps
+  /// and is never persisted or logged.
+  static Set<String> findReusedPasswordDigests(Iterable<String> passwords) {
+    final counts = <String, int>{};
+    for (final pwd in passwords) {
+      if (pwd.isEmpty) continue;
+      final digest = crypto.sha256.convert(utf8.encode(pwd)).toString();
+      counts[digest] = (counts[digest] ?? 0) + 1;
+    }
+    return counts.entries
+        .where((e) => e.value > 1)
+        .map((e) => e.key)
+        .toSet();
+  }
+
+  /// Evaluates whether a password is weak using PasswordStrengthMeter
+  static PasswordStrengthResult evaluateStrength(String password) {
+    return PasswordStrengthMeter.evaluate(password);
+  }
 
   /// Check a single password against HIBP k-Anonymity API
   Future<void> checkPassword(String password) async {
@@ -99,7 +133,7 @@ class BreachProvider extends ChangeNotifier {
     }
   }
 
-  /// Audits all decrypted passwords in the local vault
+  /// Audits all decrypted passwords in the local vault (Leaked + Reused + Weak)
   Future<void> auditVault(VaultProvider vaultProvider) async {
     if (!vaultProvider.isUnlocked) {
       _vaultAuditError = 'Please unlock your vault before running an audit.';
@@ -125,6 +159,11 @@ class BreachProvider extends ChangeNotifier {
         return;
       }
 
+      // Compute reused password digests in RAM across all login items
+      final reusedDigests = findReusedPasswordDigests(
+        items.map((i) => i.decryptedData?.password ?? ''),
+      );
+
       final results = <VaultItemBreachReport>[];
 
       for (int i = 0; i < items.length; i++) {
@@ -135,6 +174,12 @@ class BreachProvider extends ChangeNotifier {
 
         if (password.isNotEmpty) {
           final check = await _hibpService.checkPassword(password);
+          final strength = evaluateStrength(password);
+          final isWeak = strength.label == PasswordStrengthLabel.veryWeak ||
+              strength.label == PasswordStrengthLabel.weak;
+          final digest = crypto.sha256.convert(utf8.encode(password)).toString();
+          final isReused = reusedDigests.contains(digest);
+
           results.add(
             VaultItemBreachReport(
               item: item,
@@ -142,6 +187,9 @@ class BreachProvider extends ChangeNotifier {
               username: username,
               isPwned: check.isPwned,
               breachCount: check.breachCount,
+              isWeak: isWeak,
+              isReused: isReused,
+              strengthLabel: strength.label,
             ),
           );
         } else {
@@ -160,8 +208,12 @@ class BreachProvider extends ChangeNotifier {
         notifyListeners();
       }
 
-      // Sort with compromised accounts first
-      results.sort((a, b) => b.breachCount.compareTo(a.breachCount));
+      // Sort with compromised / reused / weak accounts first
+      results.sort((a, b) {
+        final scoreA = (a.isPwned ? 1000 : 0) + (a.isReused ? 50 : 0) + (a.isWeak ? 25 : 0) + a.breachCount;
+        final scoreB = (b.isPwned ? 1000 : 0) + (b.isReused ? 50 : 0) + (b.isWeak ? 25 : 0) + b.breachCount;
+        return scoreB.compareTo(scoreA);
+      });
       _vaultAuditResults = results;
     } catch (e) {
       _vaultAuditError = 'Audit interrupted: ${e.toString()}';

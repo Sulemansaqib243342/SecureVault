@@ -10,7 +10,7 @@
 SecureVault is an all-in-one defensive mobile cybersecurity and zero-knowledge credentials vault built for Android. The system adheres to strict cryptographic zero-knowledge standards: the master password and derived encryption keys never leave the Android device. The backend server and database store only encrypted ciphertext payloads, ensuring that even in the event of a total database leak or rogue administrator, user plaintext data cannot be decrypted.
 
 ### System Components:
-1. **Android Client (Flutter + Kotlin Platform Channels):** User interface, client-side AES-256-GCM / Argon2id encryption, local SQLCipher encrypted database, biometric unlock, and low-level Android security auditing (PackageManager analysis, Wi-Fi inspection, and SMS threat interception).
+1. **Android Client (Flutter + Kotlin Platform Channels):** User interface, client-side AES-256-GCM / Argon2id + HKDF-SHA256 encryption, local SQLite database (`sqflite` storing ciphertext only with zero plaintext metadata), opt-in device-protected biometric unlock (`EncryptedSharedPreferences` + `local_auth`), and low-level Android security auditing (`PackageManager`, `WifiManager`, and optional on-device `RECEIVE_SMS`).
 2. **Backend API (Node.js + Express):** RESTful service responsible for JWT authentication (access & refresh tokens), sync broker for encrypted ciphertext blobs, and receiver of anonymized threat telemetry.
 3. **Admin Dashboard (React + Vite + Recharts):** Administrative monitoring panel displaying aggregate threat telemetry (phishing attempts detected, malicious permissions flagged, insecure Wi-Fi access points) without access to any user credentials.
 
@@ -57,11 +57,11 @@ flowchart TD
     end
 
     %% Network Connections
-    MobileDevice -- "HTTPS / TLS 1.3 (Ciphertext Only)" --> API
+    MobileDevice -- "HTTPS Enforced in Release (Ciphertext Only)" --> API
     SyncEngine <--> VaultCol
     AuthMiddleware <--> UserCol
     TelemetryHandler <--> ThreatCol
-    AdminPortal -- "HTTPS / TLS 1.3 (Admin JWT)" --> API
+    AdminPortal -- "HTTPS / HTTP Dev (Admin JWT)" --> API
 ```
 
 ### 2.2 Zero-Knowledge Cryptographic Flow
@@ -77,7 +77,7 @@ sequenceDiagram
 
     User->>App: Enter Master Password (MP)
     Note over App,Engine: Master Password NEVER saved to disk or sent over network
-    App->>Engine: Derive Master Key (MK) via Argon2id(MP, Salt, mem=64MB, t=3, p=4)
+    App->>Engine: Derive Master Secret via Argon2id(MP, Salt, mem=64MB, t=2, p=2) + HKDF-SHA256 split
     Engine->>Engine: HKDF-SHA256(MK) -> Encryption Key (EK) + Auth Key (AK)
     User->>App: Create Vault Item (e.g. Bank Card / Password)
     App->>Engine: AES-256-GCM Encrypt(Plaintext, EK, 12-byte IV)
@@ -101,7 +101,7 @@ To satisfy university evaluation criteria, the following real-world Android OS c
 | **SMS Reading Permissions** | Google Play Developer Policy severely restricts `RECEIVE_SMS` and `READ_SMS` unless the app is designated as the default SMS handler. | 1. For university project defense and sideloaded APK testing, runtime permissions are requested with explicit in-app rationale.<br>2. **Fail-safe fallback:** SecureVault provides a "Clipboard & Text Link Scanner" where users can paste any SMS or URL directly into the analyzer without granting SMS permissions. |
 | **Screenshot & Screen Recording Leakage** | Malicious apps with screen-recording capabilities or Android's recent-app switcher could capture decrypted vault records. | The Android native window is secured with `WindowManager.LayoutParams.FLAG_SECURE` via Kotlin/MainActivity on initialization. This blacks out the app in the recent-tasks switcher and blocks screenshots / video capture. |
 | **Clipboard Snooping** | Android apps can observe the clipboard. When a user copies a password, it remains in clipboard memory indefinitely on older Android versions. | A background timer automatically clears the Android clipboard after exactly 30 seconds if the copied string matches the generated or fetched credential. |
-| **Biometric Key Invalidation** | If a user adds a new fingerprint to the Android device, an unauthorized user might gain access. | SecureVault integrates Android `BiometricPrompt` with hardware-backed Keystore keys configured with `setUserAuthenticationRequired(true)` to detect biometric enrollment changes. |
+| **Biometric Unlock (Opt-In)** | Convenience vs. hardware key binding on diverse Android OEMs. | SecureVault provides opt-in biometric unlock via `local_auth` gating a key stored in Android `EncryptedSharedPreferences` (device-protected, not per-operation `BiometricPrompt.CryptoObject`-bound). |
 
 ---
 
@@ -329,7 +329,7 @@ When the mobile client synchronizes with `/api/v1/vault/sync`:
 
 | Threat Category | Potential Attack Vector | SecureVault Mitigation |
 | :--- | :--- | :--- |
-| **S** - Spoofing | Attacker impersonates the backend server to intercept vault items. | Strict TLS 1.3 encryption on all REST API calls + Android Certificate Pinning (SAN validation). |
+| **S** - Spoofing | Attacker impersonates the backend server to intercept vault items. | HTTPS enforced in release builds (`kReleaseMode` URL check) using OS-trusted TLS; master passwords and plaintext never cross the network. |
 | **T** - Tampering | Attacker intercepts and modifies ciphertext payloads in transit or in MongoDB. | AES-256-GCM uses a 128-bit authentication tag. If any byte of the ciphertext or IV is altered, decryption fails with an integrity exception before data is displayed. |
 | **R** - Repudiation | Rogue user claims threat logs were falsified by administrators. | Threat telemetry logs are cryptographically timestamped and schema-restricted; audit logs track admin review actions. |
 | **I** - Information Disclosure | Database administrator dumps MongoDB or the server is compromised. | Zero-knowledge design: the server only contains AES-256-GCM ciphertext. Without the user's master password (which is never sent to the server), the stored data is mathematically undecipherable. |

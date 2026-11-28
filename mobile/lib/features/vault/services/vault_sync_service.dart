@@ -46,16 +46,14 @@ class VaultSyncService {
     try {
       final lastSyncTimestamp = await getLastSyncTimestamp();
 
-      // 1. Fetch local unsynced items
+      // 1. Fetch local unsynced items (send only ciphertext + sync metadata, no plaintext title/type)
       final unsyncedItems = await _db.getUnsyncedItems();
 
       final payloadChanges = unsyncedItems.map((item) => {
         'itemId': item.id,
-        'title': item.title,
         'ciphertext': item.encryptedData,
         'iv': item.iv,
         'authTag': item.authTag,
-        'itemType': _mapTypeToString(item.type),
         'version': item.version,
         'updatedAt': item.clientUpdatedAt,
         'isDeleted': item.isDeleted,
@@ -99,8 +97,6 @@ class VaultSyncService {
           if (!isDeleted) {
             final newItem = VaultItem(
               id: itemId,
-              title: sItem['title'] ?? 'Item',
-              type: _mapStringToType(sItem['itemType'] as String?),
               encryptedData: sItem['ciphertext'],
               iv: sItem['iv'],
               authTag: sItem['authTag'],
@@ -120,8 +116,6 @@ class VaultSyncService {
             } else {
               final updatedItem = VaultItem(
                 id: itemId,
-                title: sItem['title'] ?? existing.title,
-                type: _mapStringToType(sItem['itemType'] as String?),
                 encryptedData: sItem['ciphertext'],
                 iv: sItem['iv'],
                 authTag: sItem['authTag'],
@@ -149,29 +143,6 @@ class VaultSyncService {
         success: false,
         error: e.toString(),
       );
-    }
-  }
-
-  String _mapTypeToString(VaultItemType type) {
-    switch (type) {
-      case VaultItemType.creditCard:
-        return 'card';
-      case VaultItemType.secureNote:
-        return 'note';
-      case VaultItemType.login:
-        return 'login';
-    }
-  }
-
-  VaultItemType _mapStringToType(String? typeStr) {
-    switch (typeStr) {
-      case 'card':
-        return VaultItemType.creditCard;
-      case 'note':
-        return VaultItemType.secureNote;
-      case 'login':
-      default:
-        return VaultItemType.login;
     }
   }
 }

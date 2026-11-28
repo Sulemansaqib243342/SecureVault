@@ -1,6 +1,6 @@
 // ============================================
 // main.dart — SecureVault Entry Point
-// Updated with MultiProvider (AppProvider + VaultProvider)
+// Updated with WidgetsBindingObserver for background auto-lock
 // ============================================
 
 import 'package:flutter/material.dart';
@@ -43,7 +43,7 @@ class SecureVaultApp extends StatefulWidget {
   State<SecureVaultApp> createState() => _SecureVaultAppState();
 }
 
-class _SecureVaultAppState extends State<SecureVaultApp> {
+class _SecureVaultAppState extends State<SecureVaultApp> with WidgetsBindingObserver {
   late final AppProvider _appProvider;
   late final VaultProvider _vaultProvider;
   late final AuthProvider _authProvider;
@@ -57,6 +57,7 @@ class _SecureVaultAppState extends State<SecureVaultApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _appProvider = AppProvider()..initialize();
     _vaultProvider = VaultProvider()..initialize();
     _authProvider = AuthProvider()..initialize();
@@ -69,7 +70,19 @@ class _SecureVaultAppState extends State<SecureVaultApp> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // WHY: Automatically lock the vault when backgrounded to prevent
+    // unauthorized access from recent-apps switcher or physical theft.
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      _vaultProvider.onAppPaused();
+    } else if (state == AppLifecycleState.resumed) {
+      _vaultProvider.onAppResumed();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _router.dispose();
     _dashboardProvider.dispose();
     _wifiProvider.dispose();

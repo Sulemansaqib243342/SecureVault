@@ -1,184 +1,65 @@
-# SecureVault — Comprehensive Academic Viva & Defense Preparation Guide
+# SecureVault — Comprehensive Viva & Defense Q&A (20 Questions)
 
-**Candidate:** Suleman  
-**Degree:** BS Information Technology (BS IT)  
-**Institution:** Air University, Islamabad  
-**Course:** Mobile Computing / Final Year Project (FYP)  
-**Project:** SecureVault — Mobile Cybersecurity Suite & Zero-Knowledge Credentials Vault  
+**Student:** Suleman | **Degree:** BS IT | **Institution:** Air University, Islamabad
 
 ---
 
-## 📌 Top 20 Examiner Questions & Rigorous Academic Answers
+### Q1: What does "Zero-Knowledge" mean in SecureVault, and how do you prove it?
+**Answer:** Zero-Knowledge means the backend server and MongoDB Atlas never see plaintext credentials, master passwords, or encryption keys. Encryption (`AES-256-GCM`) and key derivation (`Argon2id` + `HKDF-SHA256`) occur 100% on the Android device. Even item metadata (`title` and `itemType`) is encrypted inside `ciphertext` so MongoDB and local SQLite store only `itemId`, `ciphertext`, `iv`, `authTag`, `version`, and `updatedAt`.
 
-### Q1: What does "Zero-Knowledge Architecture" mean in SecureVault?
-**Answer:**  
-"Zero-Knowledge means the cloud backend and database are mathematically blind to the user's plaintext data. When a user creates or modifies an account credential, note, or credit card, the encryption is performed **entirely on the Android client** using AES-256-GCM. The derived encryption key is generated locally from the user's master password and a hardware-unique salt via Argon2id. Only the Base64 ciphertext, the 12-byte initialization vector (IV), and the 16-byte authentication tag are transmitted to the server. The master password never crosses the network, so even if an attacker or rogue administrator achieves full database access, they cannot decrypt the user's records."
+### Q2: What exact Argon2id parameters do you use, and why?
+**Answer:** `VaultCrypto.deriveMasterKey` uses `DartArgon2id` with **64 MB memory (`64 * 1024` KiB)**, **2 iterations**, **2 parallel threads**, and **32-byte (256-bit) output** with a 16-byte random salt. Memory-hardness forces cracking hardware to allocate 64 MB RAM per guess, neutralizing GPU/ASIC parallelization.
 
----
+### Q3: How does HKDF-SHA256 key separation work in your vault?
+**Answer:** The 256-bit Argon2id output is never used directly for both encryption and local password verification. `VaultCrypto.deriveSubkeys` feeds the Argon2id output into `Hkdf(hmac: Hmac.sha256(), outputLength: 32)` with two distinct `info` strings: `'SecureVault-MEK-v1'` for the AES-256-GCM Master Encryption Key (MEK) and `'SecureVault-Verifier-v1'` for the local verifier (`hkdf_v1:...`).
 
-### Q2: Why did you choose Argon2id instead of PBKDF2, BCrypt, or SHA-256 for key derivation?
-**Answer:**  
-"Older algorithms like SHA-256 or PBKDF2 are computationally CPU-bound, which makes them highly vulnerable to parallelized hardware brute-force attacks using modern GPUs, FPGAs, and ASICs.  
-**Argon2id** (the winner of the Password Hashing Competition, RFC 9106) is a **memory-hard algorithm**. It forces the cracking hardware to allocate substantial physical RAM per candidate guess, neutralizing GPU/ASIC parallelization. Argon2id combines Argon2d (data-dependent memory access for maximum GPU resistance) and Argon2i (data-independent memory access for side-channel cache-timing defense), making it the gold standard in modern cryptographic key derivation."
+### Q4: Why did you choose AES-256-GCM over AES-CBC?
+**Answer:** AES-GCM is an Authenticated Encryption with Associated Data (AEAD) cipher. It produces a 128-bit authentication tag alongside encryption using a fresh 96-bit random IV per operation. Any 1-bit tampering in SQLite or MongoDB throws `SecretBoxAuthenticationError` on decryption.
 
----
+### Q5: How does your Google Sign-In work without breaking zero-knowledge?
+**Answer:** `google_sign_in` obtains a cryptographic Google **ID token** on Android and sends it to `POST /api/v1/auth/google`, where `google-auth-library` verifies its signature, audience (`GOOGLE_CLIENT_ID`), and `email_verified` claim. Google Sign-In only authenticates the cloud sync session — the vault still requires a separate user-chosen Master Password that never leaves the device.
 
-### Q3: What is AES-256-GCM and why is it preferred over AES-CBC or AES-ECB?
-**Answer:**  
-"1. **ECB (Electronic Codebook)** is completely insecure because identical plaintext blocks produce identical ciphertext blocks, preserving structural patterns.  
-2. **CBC (Cipher Block Chaining)** provides confidentiality but lacks built-in message integrity, making it vulnerable to padding oracle attacks unless paired with a separate HMAC (Encrypt-then-MAC).  
-3. **AES-256-GCM (Galois/Counter Mode)** is an **Authenticated Encryption with Associated Data (AEAD)** cipher. It provides both confidentiality (via counter mode streaming) and cryptographic integrity simultaneously through a 128-bit authentication tag calculated over Galois field multiplication. If an attacker modifies even a single bit of the ciphertext or IV in transit or in the database, the decryption process fails with an authentication error before any plaintext is returned."
+### Q6: How do you protect admin routes and prevent user-to-admin token escalation?
+**Answer:** All admin endpoints (`/admin/stats/*`, `/admin/users`, `/admin/seed-threats`, `GET /threats`) require `adminAuth`. Admin JWTs are signed with `audience: 'securevault-admin'` (and optional `JWT_ADMIN_SECRET`), and `adminAuth` enforces `audience: 'securevault-admin'` on `jwt.verify`, so a user JWT can never access admin routes. Admin login compares email in constant time (`SHA-256` + `crypto.timingSafeEqual`) and verifies the password against bcrypt `ADMIN_PASSWORD_HASH`.
 
----
+### Q7: Why did you remove the admin "Emergency Password Reset" feature?
+**Answer:** Allowing an administrator to reset a user's account password and return a temporary password creates an account-takeover primitive and contradicts zero-knowledge principles. Removing it ensures admins have zero access to user accounts or vault data.
 
-### Q4: Why must the IV (Initialization Vector) / Nonce be unique for every encryption in GCM?
-**Answer:**  
-"In Galois/Counter Mode, if the same encryption key and 96-bit (12-byte) IV are reused across two distinct plaintext messages (nonce reuse), an adversary can compute the XOR of the two plaintexts and recover the GHASH authentication key ($H$). This destroys both confidentiality and integrity, allowing attackers to forge valid ciphertext. In SecureVault, every single encryption operation generates a cryptographically secure random 12-byte nonce via `Random.secure()`."
+### Q8: How is biometric unlock implemented, and what is its honest limitation?
+**Answer:** Biometric unlock is **opt-in** from Settings (never auto-enabled on setup). When enabled, the MEK is stored in Android `EncryptedSharedPreferences` (`FlutterSecureStorage`) and gated by `local_auth`. Honestly, this is **device-protected**, not per-operation `BiometricPrompt.CryptoObject`-bound; binding via a custom Kotlin `CryptoObject` channel is documented in `docs/FUTURE_WORK.md`.
 
----
+### Q9: Why did you keep `sqflite` instead of migrating to `sqflite_sqlcipher`?
+**Answer:** Every vault item's entire payload—including `title`, `itemType`, `username`, `password`, `cardNumber`, `cvv`, and `notes`—is encrypted with AES-256-GCM before touching SQLite, and schema v2 removed all plaintext metadata columns. Keeping `sqflite` avoids ~15–20 MB of native SQLCipher NDK binary bloat while maintaining zero plaintext vault metadata on disk.
 
-### Q5: How does the HaveIBeenPwned Breach Checker work without leaking passwords?
-**Answer:**  
-"It uses the **$k$-Anonymity mathematical privacy model**:  
-1. When a user checks a password, SecureVault hashes it on device using SHA-1, producing a 40-character hexadecimal string:  
-   $$\text{SHA-1}(\text{"password"}) = \text{5BAA61E4C9B93F3F0682250B6CF8331B7EE68FD8}$$
-2. The app extracts only the **first 5 characters** (`5BAA6`) as a prefix and sends it via:  
-   `GET https://api.pwnedpasswords.com/range/5BAA6`  
-3. HaveIBeenPwned returns a list of approximately 500 candidate 35-character suffixes and their breach counts.  
-4. SecureVault performs a **local linear search** on device for its remaining 35-character suffix (`1E4C9B93F3F0...`).  
-5. Neither HaveIBeenPwned nor an eavesdropper can deduce which of the ~500 passwords belonged to the user. We also include the `Add-Padding: true` HTTP header to prevent response-size side-channel analysis."
+### Q10: How does lock-on-background and clipboard protection work?
+**Answer:** `SecureVaultApp` implements `WidgetsBindingObserver` (`didChangeAppLifecycleState`) to notify `VaultProvider.onAppPaused()` / `onAppResumed()` with configurable timeout (`0` = immediately on background, `1` min, `5` min). Calling `VaultProvider.lock()` wipes `_masterKey` and decrypted items from RAM and clears the system clipboard.
 
----
+### Q11: How does the HaveIBeenPwned Breach Checker protect user privacy?
+**Answer:** It uses **$k$-Anonymity**: the app hashes the password with SHA-1 locally, sends only the first 5 hex characters to `api.pwnedpasswords.com/range/{prefix}` with `Add-Padding: true`, and checks the full hash suffix locally. It also detects **weak** passwords (`PasswordStrengthMeter`) and **reused** passwords via in-memory SHA-256 digests.
 
-### Q6: How does Last-Write-Wins (LWW) conflict resolution work in cloud synchronization?
-**Answer:**  
-"When syncing offline-edited vault records with `/api/v1/vault/sync`:  
-1. Each item carries a UTC millisecond timestamp (`clientUpdatedAt`) and a monotonically increasing `version` counter.  
-2. If an item exists on both client and server with differing contents, the backend compares the two timestamps:  
-   $$\text{Winner} = \max(\text{remote.clientUpdatedAt}, \text{local.clientUpdatedAt})$$  
-3. Whichever record has the higher timestamp overwrites the older record.  
-4. Deletions are preserved through **soft-delete tombstones** (`isDeleted = true`) with updated timestamps, preventing an outdated device from re-creating a deleted credential."
+### Q12: How did you fix false positives in the Phishing Detector?
+**Answer:** Instead of naive `host.contains(brand)` substring matching, `PhishingDetectorService` extracts the registrable domain (`eTLD+1`), normalizes homoglyphs, checks an allowlist of official brand-owned domains (e.g., `googleusercontent.com`, `microsoftonline.com`), and flags typosquatting using **Levenshtein edit distance ≤ 2**. It also checks URL shorteners, long URLs (`> 100` chars), and a locally cached **OpenPhish** community feed.
 
----
+### Q13: Why is SMS scanning (`RECEIVE_SMS`) opt-in, and what are the Play Store implications?
+**Answer:** Google Play restricts `RECEIVE_SMS` to default SMS handlers or approved financial/security apps. Therefore, SecureVault keeps paste-URL/SMS as the default flow and offers `RECEIVE_SMS` scanning strictly as an **opt-in** feature with an explicit permission disclosure dialog; all SMS analysis stays 100% on-device.
 
-### Q7: What is `FLAG_SECURE` in Android and why is it critical in SecureVault?
-**Answer:**  
-"In `MainActivity.kt`, we configure:  
-```kotlin
-window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
-```  
-`FLAG_SECURE` is an Android WindowManager flag that treats the content of the window as secure:  
-1. It blocks users and background malware from taking screenshots or capturing screen video recordings.  
-2. It causes the Android recent-tasks switcher (overview screen) to display a blank/black placeholder thumbnail instead of the decrypted vault contents, preventing visual credential theft."
+### Q14: How do you ensure threat telemetry does not leak user PII?
+**Answer:** Telemetry is **opt-in** in Settings (default OFF). `ThreatReporterService` strips raw URLs, SMS bodies, SSIDs, BSSIDs, and app package names, sending only coarse categories (`PHISHING_URL`, `MALICIOUS_SMS`, `RISKY_APP`, `WEAK_WIFI`), risk levels, and whitelisted metadata keys validated by `zod` on the backend.
 
----
+### Q15: How does the Wi-Fi Scanner detect Evil-Twin APs, Gateway/DNS changes, and TLS interception?
+**Answer:** `WifiEvilTwinDetector` flags conflicting security types across multiple BSSIDs sharing an SSID (clearly labeled as an *indication, not proof*). `WifiProvider` stores gateway/DNS profiles keyed by `SHA-256(SSID)` to warn on changes, and performs a standard `SecureSocket` TLS handshake to well-known hosts without disabling certificate verification to detect interception proxies.
 
-### Q8: How does SecureVault prevent clipboard snooping?
-**Answer:**  
-"When a user taps 'Copy' on a password or card number, Android puts the string into the global system clipboard, which other apps could potentially read. SecureVault launches a background timer that tracks the copied credential; after **exactly 30 seconds**, if the clipboard still contains that value, SecureVault overwrites the clipboard with an empty string:  
-```dart
-Clipboard.setData(const ClipboardData(text: ''));
-```  
-This drastically narrows the window of vulnerability."
+### Q16: Why did you remove substring matching from `PermissionAuditor.kt`?
+**Answer:** Substring matching (e.g., `nameLower.contains("maps")` or `pkgLower.contains("bank")`) allows malware to evade auditing simply by naming itself `"Secure Bank"` or `"Maps Helper"`. Now, verification requires an **exact package-name allowlist** combined with Google Play Store (`com.android.vending`) installer verification and a valid signing certificate, with weights loaded from `assets/config/permission_weights.json`.
 
----
+### Q17: How is the 0–100 Security Score calculated now?
+**Answer:** All 5 pillars use real signals documented in `docs/SECURITY_SCORE.md`: Vault & Hygiene (30 pts, including weak/reused/leaked counts), App Permissions (25 pts), Wi-Fi Security (20 pts, including Evil-Twin & TLS anomalies), Phishing Awareness (15 pts, based on OpenPhish feed, SMS scanner, and recent detections), and System Hardening (10 pts, querying `MainActivity.isFlagSecureActive`).
 
-### Q9: How do Flutter Platform Channels work in your app?
-**Answer:**  
-"Platform Channels bridge Dart code with native Android OS code using binary message serialization over a `MethodChannel`:  
-- In Dart: `MethodChannel('com.securevault.app/permissions').invokeMethod('getInstalledAppsWithPermissions')`  
-- In Kotlin (`MainActivity.kt`): A `MethodCallHandler` receives the call, executes native Android APIs (such as `PackageManager` or `WifiManager`) on a background thread (`thread { ... }`), and sends the result back to Dart asynchronously via `result.success(...)`."
+### Q18: How does Last-Write-Wins (LWW) synchronization resolve conflicts?
+**Answer:** Each `VaultItem` carries `clientUpdatedAt` (UTC epoch ms) and `version`. During `POST /api/v1/vault/sync`, the backend compares `change.updatedAt > existing.updatedAt` per `(userId, itemId)` and returns all server items modified since `lastSyncTimestamp`. Deleted items use `isDeleted: true` tombstones.
 
----
+### Q19: What release-readiness hardening did you apply for production?
+**Answer:** `API_BASE_URL` is configurable via `--dart-define`, `ApiClient` enforces `https://` in `kReleaseMode`, `build.gradle.kts` loads release signing keys from gitignored `key.properties`, and R8 (`isMinifyEnabled = true`, `isShrinkResources = true`) shrinks the release APK to 54.4 MB with ProGuard keep rules for Kotlin platform channels.
 
-### Q10: How does the App Permission Auditor determine risk?
-**Answer:**  
-"It audits installed packages via `PackageManager.getInstalledPackages(PackageManager.GET_PERMISSIONS)` and applies a rule-based behavioral scoring algorithm:  
-- **SMS Interception (`READ_SMS`, `RECEIVE_SMS`):** +30 penalty (ability to intercept banking 2FA OTP codes).  
-- **Surveillance Combo (`RECORD_AUDIO` + `CAMERA` + `LOCATION`):** +35 penalty (spyware pattern).  
-- **Data Exfiltration (`READ_CONTACTS` + `INTERNET`):** +25 penalty (stealing address books).  
-- **Clickjacking Overlay (`SYSTEM_ALERT_WINDOW`):** +30 penalty (drawing fake login overlays).  
-Scores are mapped to: Low (<20), Medium (20-44), High (45-69), and Critical ($\ge 70$)."
-
----
-
-### Q11: Why is `QUERY_ALL_PACKAGES` permission necessary on Android 11+?
-**Answer:**  
-"Starting in Android 11 (API Level 30), Google introduced **Package Visibility Filtering** to enhance user privacy. By default, an app cannot see other installed applications unless explicitly declared in `<queries>`. For an all-in-one defensive security auditor, declaring `<uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>` is required so `PackageManager` can inspect all user-installed applications."
-
----
-
-### Q12: How does the Phishing URL Detector work without calling third-party cloud APIs?
-**Answer:**  
-"It runs an on-device multi-vector heuristic rules engine:  
-1. **Direct IP Hostnames:** Flags numeric IPs (`http://192.168.1.1` or `http://103.x.x.x`).  
-2. **Punycode / IDN Homographs:** Detects `xn--` and Cyrillic character spoofing (e.g. Cyrillic 'а' replacing Latin 'a').  
-3. **High-Risk TLDs:** Penalizes abuse-heavy extensions (`.xyz`, `.top`, `.tk`, `.ml`, `.buzz`, `.click`).  
-4. **Brand Typosquatting:** Uses substring and edit-distance matching against Pakistani institutions (JazzCash, EasyPaisa, Meezan Bank, HBL, NADRA) and global platforms (PayPal, Google).  
-5. **Deceptive Subdomain Depth:** Flags excessive subdomain chaining (`login.verify.meezanbank.com.attacker.xyz`).  
-6. **Protocol Security:** Penalizes unencrypted `http://`."
-
----
-
-### Q13: How does SecureVault mitigate Android Wi-Fi scan throttling?
-**Answer:**  
-"In Android 9 (API 28) and Android 10+, Google introduced scan throttling: foreground apps can only call `WifiManager.startScan()` 4 times in a 2-minute window. If called more frequently, `startScan()` returns false or fails. SecureVault handles this by:  
-1. Catching exceptions gracefully.  
-2. Falling back to `wifiManager.scanResults` (reading the OS cached scan table).  
-3. Inspecting the active connection directly via `ConnectivityManager` and `LinkProperties` (Gateway IP, DNS server addresses, encryption flags, signal RSSI), which is never throttled."
-
----
-
-### Q14: How does the Wi-Fi Scanner detect Evil-Twin / Rogue Access Points?
-**Answer:**  
-"An Evil-Twin AP mimics a legitimate network's SSID (e.g., 'Campus_WiFi' or 'Airport_Free_WiFi') to trick clients into connecting so adversaries can perform Man-in-the-Middle (MitM) attacks. SecureVault detects this by:  
-1. Scanning for duplicate SSIDs operating on different BSSIDs with downgraded security (e.g., an Open network with the exact same name as a WPA2 network).  
-2. Inspecting DNS server responses to detect rogue external DNS redirectors.  
-3. Checking for active captive portal redirection flags."
-
----
-
-### Q15: How is the Aggregated Security Score (0-100) calculated on the Dashboard?
-**Answer:**  
-"The score is a weighted composite index across 5 domains:  
-1. **Password Vault & Cryptography (30%):** Argon2id setup (+15), Biometric Keystore lock (+5), Vault credentials count (+5), 0 breached passwords (+5).  
-2. **App Permissions Hygiene (25%):** Penalized by counts of Critical (-8 per app) and High (-4 per app) risky apps.  
-3. **Wi-Fi Transport Security (20%):** Penalized for Open Wi-Fi (-15), WEP (-12), Captive Portal (-5), and DNS anomalies (-6).  
-4. **Phishing & Smishing Defense (15%):** Active heuristic analysis coverage.  
-5. **Operating System Hardening (10%):** `FLAG_SECURE` (+5) + 30-sec clipboard purge (+5)."
-
----
-
-### Q16: How are JWT access tokens and refresh tokens managed?
-**Answer:**  
-"SecureVault uses short-lived **15-minute Access Tokens** and long-lived **7-day Refresh Tokens**:  
-- Tokens are stored in Android hardware-backed Keystore via `flutter_secure_storage`.  
-- Dio network client uses an `InterceptorsWrapper`: when an API returns HTTP 401 Unauthorized, the interceptor transparently calls `/auth/refresh`, updates the tokens in secure storage, and retries the original request without user interruption.  
-- **Token Rotation:** Each refresh request invalidates the previous refresh token and issues a new pair, mitigating stolen token replay attacks."
-
----
-
-### Q17: What is the purpose of the React Admin Dashboard if SecureVault is zero-knowledge?
-**Answer:**  
-"The Admin Dashboard provides a Security Operations Center (SOC) view for **anonymized threat telemetry**:  
-- It monitors real-time attack trends (e.g. how many phishing attempts, SMS scams, or rogue APs were blocked across the mobile user base).  
-- It displays registered user totals and ciphertext counts without possessing the keys to decrypt anything.  
-- It proves the zero-knowledge principle: administrators can verify system health without violating user confidentiality."
-
----
-
-### Q18: What is the difference between Symmetric and Asymmetric Encryption, and why do you use AES?
-**Answer:**  
-"Asymmetric encryption (e.g. RSA, ECC) uses public/private key pairs and is computationally expensive, primarily suited for key exchange or digital signatures. Symmetric encryption (e.g. AES) uses the same key for encryption and decryption and is orders of magnitude faster. Because a password vault encrypts and decrypts large quantities of records on a battery-constrained mobile device, AES-256-GCM is the optimal choice for high throughput and authenticated hardware-accelerated security."
-
----
-
-### Q19: What happens if an Android user changes their fingerprint or enrolls a new biometric profile?
-**Answer:**  
-"Android's Biometric Keystore allows configuring keys with `setUserAuthenticationRequired(true)`. If a new fingerprint or biometric enrollment is added to the Android OS, the hardware security module (TEE/StrongBox) invalidates the biometric key. The user must authenticate using their Argon2id master password to re-authorize biometric unlock, preventing unauthorized users who gain physical PIN access from enrolling their fingerprint."
-
----
-
-### Q20: If the user forgets their Master Password, can you recover it?
-**Answer:**  
-"**No.** In a true zero-knowledge system, password recovery via the server is mathematically impossible because the master password is never stored or sent anywhere. The client stores only a PBKDF2/Argon2 password verifier hash to confirm correct password entry. If the master password is lost, the encrypted records cannot be decrypted. This is a deliberate, uncompromising security design feature, not a bug."
+### Q20: What are the main limitations of SecureVault?
+**Answer:** (1) Master password recovery is impossible by design if forgotten; (2) Biometric unlock is device-protected (`EncryptedSharedPreferences`) rather than `CryptoObject`-bound; (3) Android 10+ throttles background Wi-Fi scans, so unmatched networks are marked `"Unknown"`; (4) Google Sign-In requires configuring OAuth Client IDs and SHA-1 in Google Cloud Console.

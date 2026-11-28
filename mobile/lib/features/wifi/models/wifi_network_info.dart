@@ -1,11 +1,70 @@
 // ============================================
 // WifiNetworkInfo — Models for Active & Nearby Wi-Fi Networks
+// Includes pure Dart Evil-Twin / Rogue AP heuristic detector.
 // ============================================
 
 enum WifiSecurityStatus {
   secure,
   vulnerable,
   insecure,
+}
+
+class EvilTwinResult {
+  final bool detected;
+  final String? reason;
+  final List<String> flaggedSsids;
+
+  const EvilTwinResult({
+    required this.detected,
+    this.reason,
+    this.flaggedSsids = const [],
+  });
+}
+
+/// Pure function to detect possible Evil-Twin / Rogue AP anomalies from scan results.
+/// Labelled clearly as an *indication*, not definitive proof (mesh APs can share SSIDs).
+class WifiEvilTwinDetector {
+  WifiEvilTwinDetector._();
+
+  static EvilTwinResult detect(List<NearbyWifiNetwork> networks) {
+    final bySsid = <String, List<NearbyWifiNetwork>>{};
+    for (final n in networks) {
+      if (n.ssid.isEmpty || n.ssid == 'Hidden Network') continue;
+      bySsid.putIfAbsent(n.ssid, () => []).add(n);
+    }
+
+    final flagged = <String>[];
+    final reasons = <String>[];
+
+    for (final entry in bySsid.entries) {
+      final list = entry.value;
+      if (list.length < 2) continue;
+
+      final uniqueBssids = list.map((e) => e.bssid).where((b) => b.isNotEmpty).toSet();
+      if (uniqueBssids.length < 2) continue;
+
+      final securities = list
+          .map((e) => e.security.toUpperCase())
+          .where((s) => s != 'UNKNOWN')
+          .toSet();
+      final bands = list.map((e) => e.frequency > 4900 ? '5G' : '2.4G').toSet();
+
+      if (securities.length > 1) {
+        flagged.add(entry.key);
+        reasons.add(
+          'Possible Evil-Twin indication (not proof): SSID "${entry.key}" seen on ${uniqueBssids.length} BSSIDs with conflicting security (${securities.join(" vs ")}).',
+        );
+      } else if (bands.length > 1 && securities.isNotEmpty) {
+        // Dual-band routers are normal, only note if security differs; keep clean.
+      }
+    }
+
+    return EvilTwinResult(
+      detected: flagged.isNotEmpty,
+      reason: reasons.isNotEmpty ? reasons.join(' ') : null,
+      flaggedSsids: flagged,
+    );
+  }
 }
 
 class ActiveWifiNetwork {
@@ -20,6 +79,7 @@ class ActiveWifiNetwork {
   final List<String> dnsServers;
   final String securityType;
   final bool isOpen;
+  final bool hasWps;
   final bool isCaptivePortal;
   final int riskScore; // 0 - 100
   final WifiSecurityStatus status;
@@ -37,6 +97,7 @@ class ActiveWifiNetwork {
     required this.dnsServers,
     required this.securityType,
     required this.isOpen,
+    this.hasWps = false,
     required this.isCaptivePortal,
     required this.riskScore,
     required this.status,
@@ -62,8 +123,9 @@ class ActiveWifiNetwork {
       gateway: map['gateway'] as String? ?? '192.168.1.1',
       dnsServers:
           (map['dnsServers'] as List<dynamic>?)?.cast<String>() ?? [],
-      securityType: map['securityType'] as String? ?? 'WPA2-PSK',
+      securityType: map['securityType'] as String? ?? 'Unknown',
       isOpen: map['isOpen'] as bool? ?? false,
+      hasWps: map['hasWps'] as bool? ?? false,
       isCaptivePortal: map['isCaptivePortal'] as bool? ?? false,
       riskScore: (map['riskScore'] as num?)?.toInt() ?? 0,
       status: status,
@@ -84,6 +146,7 @@ class ActiveWifiNetwork {
     'dnsServers': dnsServers,
     'securityType': securityType,
     'isOpen': isOpen,
+    'hasWps': hasWps,
     'isCaptivePortal': isCaptivePortal,
     'riskScore': riskScore,
     'status': status.name.toUpperCase(),
@@ -95,27 +158,33 @@ class NearbyWifiNetwork {
   final String ssid;
   final String bssid;
   final String security;
+  final bool hasWps;
   final int level; // RSSI in dBm
   final int frequency;
   final bool isOpen;
+  final bool scanThrottled;
 
   const NearbyWifiNetwork({
     required this.ssid,
     required this.bssid,
     required this.security,
+    this.hasWps = false,
     required this.level,
     required this.frequency,
     required this.isOpen,
+    this.scanThrottled = false,
   });
 
   factory NearbyWifiNetwork.fromMap(Map<dynamic, dynamic> map) {
     return NearbyWifiNetwork(
       ssid: map['ssid'] as String? ?? 'Hidden Network',
       bssid: map['bssid'] as String? ?? '',
-      security: map['security'] as String? ?? 'WPA2',
+      security: map['security'] as String? ?? 'Unknown',
+      hasWps: map['hasWps'] as bool? ?? false,
       level: (map['level'] as num?)?.toInt() ?? -70,
       frequency: (map['frequency'] as num?)?.toInt() ?? 2412,
       isOpen: map['isOpen'] as bool? ?? false,
+      scanThrottled: map['scanThrottled'] as bool? ?? false,
     );
   }
 
@@ -123,8 +192,10 @@ class NearbyWifiNetwork {
     'ssid': ssid,
     'bssid': bssid,
     'security': security,
+    'hasWps': hasWps,
     'level': level,
     'frequency': frequency,
     'isOpen': isOpen,
+    'scanThrottled': scanThrottled,
   };
 }

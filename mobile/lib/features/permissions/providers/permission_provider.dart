@@ -7,17 +7,22 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import '../../../core/network/threat_reporter_service.dart';
 import '../models/app_permission_info.dart';
 import '../services/permission_auditor_service.dart';
 
 class PermissionProvider extends ChangeNotifier {
   final PermissionAuditorService _service;
+  final ThreatReporterService _telemetryReporter;
   final FlutterSecureStorage _storage = const FlutterSecureStorage(
     aOptions: AndroidOptions(encryptedSharedPreferences: true),
   );
 
-  PermissionProvider({PermissionAuditorService? service})
-      : _service = service ?? PermissionAuditorService() {
+  PermissionProvider({
+    PermissionAuditorService? service,
+    ThreatReporterService? telemetryReporter,
+  })  : _service = service ?? PermissionAuditorService(),
+        _telemetryReporter = telemetryReporter ?? ThreatReporterService() {
     _loadCachedApps();
   }
 
@@ -100,6 +105,19 @@ class PermissionProvider extends ChangeNotifier {
     try {
       final results = await _service.getAuditedApps();
       _apps = results;
+      // Opt-in coarse telemetry: send only counts/severity, never package names
+      if (criticalCount > 0 || highCount > 0) {
+        _telemetryReporter.reportThreat(
+          threatCategory: 'RISKY_APP',
+          riskLevel: criticalCount > 0 ? 'CRITICAL' : 'HIGH',
+          details:
+              'Permission audit found $criticalCount critical and $highCount high-risk apps.',
+          metadata: {
+            'category': 'Permission_Audit',
+            'count': '${criticalCount + highCount}',
+          },
+        );
+      }
       try {
         await _storage.write(
           key: 'cached_audited_apps',

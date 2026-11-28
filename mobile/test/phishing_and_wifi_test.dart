@@ -1,14 +1,18 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:secure_vault/features/phishing/models/phishing_analysis_result.dart';
+import 'package:secure_vault/features/phishing/services/phishing_blocklist_service.dart';
 import 'package:secure_vault/features/phishing/services/phishing_detector_service.dart';
 import 'package:secure_vault/features/wifi/models/wifi_network_info.dart';
 
 void main() {
   group('Phishing & Smishing Detector Heuristics', () {
     late PhishingDetectorService service;
+    late PhishingBlocklistService blocklist;
 
     setUp(() {
-      service = PhishingDetectorService();
+      blocklist = PhishingBlocklistService.instance;
+      blocklist.seedForTest(['https://evil-phish-demo.example/login']);
+      service = PhishingDetectorService(blocklist: blocklist);
     });
 
     test('Flags brand impersonation with suspicious TLD as Dangerous', () {
@@ -25,6 +29,41 @@ void main() {
         result.indicators.any((i) => i.title.contains('High-Risk / Free TLD')),
         isTrue,
       );
+    });
+
+    test('Detects typosquatting via Levenshtein <= 2 and homoglyph normalization (true positives)', () {
+      final typo1 = service.analyze('https://meezanbnk.com/login');
+      expect(typo1.impersonatedBrand, 'Meezan Bank');
+      expect(typo1.indicators.any((i) => i.title.contains('Brand Impersonation')), isTrue);
+
+      final typo2 = service.analyze('https://paypa1.com/signin');
+      expect(typo2.impersonatedBrand, 'PayPal');
+      expect(typo2.indicators.any((i) => i.title.contains('Brand Impersonation')), isTrue);
+    });
+
+    test('Does NOT flag legitimate brand-owned domains (false positive check)', () {
+      final gUser = service.analyze('https://lh3.googleusercontent.com/a/avatar');
+      expect(gUser.riskLevel, PhishingRiskLevel.safe);
+      expect(gUser.impersonatedBrand, isNull);
+
+      final msOnline = service.analyze('https://login.microsoftonline.com/common/oauth2');
+      expect(msOnline.riskLevel, PhishingRiskLevel.safe);
+      expect(msOnline.impersonatedBrand, isNull);
+    });
+
+    test('Flags URL shorteners and very long URLs', () {
+      final shortener = service.analyze('https://bit.ly/3xYz123');
+      expect(shortener.indicators.any((i) => i.title.contains('URL Shortener')), isTrue);
+
+      final longUrl = 'https://example.com/${'a' * 110}';
+      final longRes = service.analyze(longUrl);
+      expect(longRes.indicators.any((i) => i.title.contains('Excessively Long URL')), isTrue);
+    });
+
+    test('Matches locally cached OpenPhish blocklist', () {
+      final res = service.analyze('https://evil-phish-demo.example/login');
+      expect(res.riskLevel, PhishingRiskLevel.dangerous);
+      expect(res.indicators.any((i) => i.title.contains('OpenPhish Blocklist')), isTrue);
     });
 
     test('Flags direct IP address hostname as High Risk', () {
@@ -57,7 +96,57 @@ void main() {
     });
   });
 
-  group('Wi-Fi Network Security Model', () {
+  group('Wi-Fi Network Security & Evil-Twin Detector', () {
+    test('Detects possible Evil-Twin when same SSID has conflicting security types', () {
+      final scans = [
+        const NearbyWifiNetwork(
+          ssid: 'Campus_WiFi',
+          bssid: 'AA:BB:CC:11:22:33',
+          security: 'WPA2',
+          level: -55,
+          frequency: 2412,
+          isOpen: false,
+        ),
+        const NearbyWifiNetwork(
+          ssid: 'Campus_WiFi',
+          bssid: 'DE:AD:BE:EF:00:01',
+          security: 'OPEN',
+          level: -42,
+          frequency: 2412,
+          isOpen: true,
+        ),
+      ];
+
+      final res = WifiEvilTwinDetector.detect(scans);
+      expect(res.detected, isTrue);
+      expect(res.flaggedSsids, contains('Campus_WiFi'));
+      expect(res.reason, contains('not proof'));
+    });
+
+    test('Does not flag consistent multi-AP SSID with identical security', () {
+      final scans = [
+        const NearbyWifiNetwork(
+          ssid: 'Home_Mesh',
+          bssid: 'AA:BB:CC:11:22:33',
+          security: 'WPA2',
+          level: -50,
+          frequency: 2412,
+          isOpen: false,
+        ),
+        const NearbyWifiNetwork(
+          ssid: 'Home_Mesh',
+          bssid: 'AA:BB:CC:11:22:34',
+          security: 'WPA2',
+          level: -60,
+          frequency: 5180,
+          isOpen: false,
+        ),
+      ];
+
+      final res = WifiEvilTwinDetector.detect(scans);
+      expect(res.detected, isFalse);
+    });
+
     test('Correctly maps insecure Open network status', () {
       final network = ActiveWifiNetwork.fromMap({
         'connected': true,

@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'api_endpoints.dart';
 
@@ -39,6 +40,17 @@ class ApiClient {
           if (customUrl != null && customUrl.trim().isNotEmpty) {
             options.baseUrl = customUrl.trim();
           }
+          // WHY: Enforce HTTPS in release builds so JWTs, salts, and telemetry
+          // are never transmitted over plaintext HTTP in production.
+          if (kReleaseMode && !options.baseUrl.toLowerCase().startsWith('https://')) {
+            return handler.reject(
+              DioException(
+                requestOptions: options,
+                type: DioExceptionType.badCertificate,
+                error: 'HTTPS is required in release builds. Configure --dart-define=API_BASE_URL=https://...',
+              ),
+            );
+          }
           final token = await _storage.read(key: _keyAccessToken);
           if (token != null && token.isNotEmpty) {
             options.headers['Authorization'] = 'Bearer $token';
@@ -46,8 +58,9 @@ class ApiClient {
           return handler.next(options);
         },
         onError: (DioException error, handler) async {
-          // Automatic physical phone fallback if 10.0.2.2 (emulator IP) fails:
-          if ((error.type == DioExceptionType.connectionError ||
+          // Debug-only physical phone fallback if 10.0.2.2 (emulator IP) fails:
+          if (!kReleaseMode &&
+              (error.type == DioExceptionType.connectionError ||
                   error.type == DioExceptionType.connectionTimeout) &&
               error.requestOptions.baseUrl.contains('10.0.2.2')) {
             const fallbackUrl = 'http://192.168.100.103:5050/api/v1';
@@ -160,7 +173,11 @@ class ApiClient {
   }
 
   Future<void> setBaseUrl(String url) async {
-    await _storage.write(key: _keyBaseUrl, value: url.trim());
-    _dio.options.baseUrl = url.trim();
+    final trimmed = url.trim();
+    if (kReleaseMode && !trimmed.toLowerCase().startsWith('https://')) {
+      throw ArgumentError('Release builds require an HTTPS backend URL.');
+    }
+    await _storage.write(key: _keyBaseUrl, value: trimmed);
+    _dio.options.baseUrl = trimmed;
   }
 }

@@ -38,6 +38,33 @@ class _PhishingScreenState extends State<PhishingScreen> {
     }
   }
 
+  Future<bool?> _confirmSmsPermissionDialog(BuildContext context) {
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Enable On-Device SMS Scanning?', style: TextStyle(color: Colors.white, fontSize: 17)),
+        content: const Text(
+          'SecureVault will request RECEIVE_SMS permission to scan incoming SMS messages locally on your device for smishing links.\n\n'
+          '• Messages are analyzed 100% on-device and never uploaded.\n'
+          '• Note: Google Play restricts RECEIVE_SMS for non-default SMS apps; this optional feature is intended for direct APK / academic evaluation. Paste-URL remains the default.',
+          style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.45),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel', style: TextStyle(color: AppColors.textSecondary)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.black),
+            child: const Text('Allow & Enable'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -165,6 +192,62 @@ class _PhishingScreenState extends State<PhishingScreen> {
                             fontWeight: FontWeight.bold,
                           ),
                         ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 14),
+
+                // ── Optional On-Device Incoming SMS Scanner Toggle ──
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.cardBorder),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.sms_outlined, color: AppColors.primary, size: 22),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: const [
+                            Text(
+                              'Auto-Scan Incoming SMS (On-Device)',
+                              style: TextStyle(
+                                color: AppColors.textPrimary,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 13.5,
+                              ),
+                            ),
+                            Text(
+                              'Optional RECEIVE_SMS flow; messages never leave your phone.',
+                              style: TextStyle(color: AppColors.textSecondary, fontSize: 11.5),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Switch(
+                        value: provider.smsScanEnabled,
+                        activeThumbColor: AppColors.primary,
+                        onChanged: (val) async {
+                          if (val) {
+                            final proceed = await _confirmSmsPermissionDialog(context);
+                            if (proceed != true) return;
+                          }
+                          final ok = await provider.setSmsScanEnabled(val);
+                          if (context.mounted && val && !ok) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('SMS permission denied. You can still paste SMS text above.'),
+                                backgroundColor: AppColors.warning,
+                              ),
+                            );
+                          }
+                        },
                       ),
                     ],
                   ),

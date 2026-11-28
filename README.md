@@ -49,10 +49,10 @@ Even in the event of an adversary acquiring full access to the cloud backend or 
 ## 🚀 Core Features
 
 ### 1. 🔐 Zero-Knowledge Password Vault
-- **Client-Side AES-256-GCM:** Authenticated symmetric encryption with 128-bit authentication tags and unique 96-bit random IVs for every record.
-- **Argon2id Key Derivation:** Memory-hard password hashing (RFC 9106) resistant to GPU/ASIC parallelized brute-force attacks.
-- **Biometric Hardware Unlock:** Seamless biometric unlock backed by Android Keystore and `BiometricPrompt`.
-- **Automated Clipboard Security:** Sensitive credentials copied to clipboard are wiped automatically after 30 seconds.
+- **Client-Side AES-256-GCM:** Authenticated symmetric encryption with 128-bit authentication tags and unique 96-bit random IVs for every record; item `title` and `itemType` are encrypted inside the payload (zero plaintext metadata on disk or in MongoDB).
+- **Argon2id + HKDF-SHA256 Key Separation:** Memory-hard key derivation (`64 MB`, `2` iterations, `2` parallelism, 256-bit output) split via HKDF-SHA256 into an independent Master Encryption Key (MEK) and Local Verifier Key.
+- **Opt-In Biometric Unlock:** Device-protected unlock (`EncryptedSharedPreferences` + `local_auth`), opt-in from Settings (never auto-enabled without consent).
+- **Lock-on-Background & Clipboard Security:** `WidgetsBindingObserver` locks the vault on background (Immediately / 1 min / 5 min) and wipes the clipboard on lock.
 
 ### 2. 🔍 HaveIBeenPwned Breach Checker ($k$-Anonymity)
 - Checks saved vault passwords against billions of leaked credentials using the mathematical **$k$-Anonymity privacy model**.
@@ -96,9 +96,11 @@ Even in the event of an adversary acquiring full access to the cloud backend or 
 ```powershell
 cd "d:\Projects\Secure Vault\backend"
 npm install
+# Copy .env.example to .env and configure MONGODB_URI, >=32-char JWT secrets,
+# ADMIN_EMAIL, and ADMIN_PASSWORD_HASH (via node scripts/hash-admin-password.js)
 npm start
 ```
-*Server starts on `http://localhost:3000` connected to MongoDB Atlas.*
+*Server starts on `http://localhost:5050` connected to MongoDB Atlas (release APK builds enforce `https://` via `--dart-define=API_BASE_URL=https://...`).*
 
 ### 2. Run Android Mobile App
 In a second terminal:
@@ -114,9 +116,7 @@ In a third terminal:
 cd "d:\Projects\Secure Vault\admin"
 npm run dev
 ```
-*Open `http://localhost:5173` in your browser. Default Admin Login:*
-- **Email:** `admin@securevault.local`
-- **Password:** `Admin@SecureVault2026!`
+*Open `http://localhost:5173` in your browser and sign in using the administrator email and password configured in `backend/.env`.*
 
 ---
 

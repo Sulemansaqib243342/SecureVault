@@ -1,7 +1,19 @@
+const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const VaultItem = require('../models/VaultItem');
 const ThreatLog = require('../models/ThreatLog');
+
+/**
+ * Constant-time string comparison via SHA-256 digests so string length
+ * differences cannot leak via timing side-channels.
+ */
+function timingSafeEqualString(a, b) {
+  const hashA = crypto.createHash('sha256').update(String(a)).digest();
+  const hashB = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
 
 /**
  * Admin Login
@@ -11,27 +23,47 @@ exports.adminLogin = async (req, res, next) => {
   try {
     const { email, password } = req.body;
 
-    const expectedEmail = process.env.ADMIN_EMAIL || 'admin@securevault.local';
-    const expectedPassword = process.env.ADMIN_PASSWORD || 'Admin@SecureVault2026!';
+    // WHY: Never fall back to hardcoded credentials; fail closed if env vars are absent.
+    const expectedEmail = process.env.ADMIN_EMAIL;
+    const expectedPasswordHash = process.env.ADMIN_PASSWORD_HASH;
+    if (!expectedEmail || !expectedPasswordHash) {
+      return res.status(500).json({
+        success: false,
+        error: 'Administrator authentication is not configured on the server'
+      });
+    }
 
-    if (!email || !password || email !== expectedEmail || password !== expectedPassword) {
+    if (typeof email !== 'string' || typeof password !== 'string' || !email || !password) {
       return res.status(401).json({
         success: false,
         error: 'Invalid administrator credentials'
       });
     }
 
+    const emailMatches = timingSafeEqualString(email.trim().toLowerCase(), expectedEmail.trim().toLowerCase());
+    const passwordMatches = await bcrypt.compare(password, expectedPasswordHash);
+
+    if (!emailMatches || !passwordMatches) {
+      return res.status(401).json({
+        success: false,
+        error: 'Invalid administrator credentials'
+      });
+    }
+
+    // WHY: Sign admin tokens with a dedicated audience ('securevault-admin') and
+    // optional separate secret so user tokens cannot be escalated to admin routes.
+    const adminSecret = process.env.JWT_ADMIN_SECRET || process.env.JWT_ACCESS_SECRET;
     const token = jwt.sign(
-      { role: 'admin', email },
-      process.env.JWT_ACCESS_SECRET,
-      { expiresIn: '2h' }
+      { role: 'admin', email: expectedEmail },
+      adminSecret,
+      { expiresIn: '2h', audience: 'securevault-admin' }
     );
 
     res.json({
       success: true,
       token,
       admin: {
-        email,
+        email: expectedEmail,
         role: 'Administrator',
         system: 'SecureVault Telemetry Center'
       }
@@ -103,12 +135,12 @@ exports.getOverviewStats = async (req, res, next) => {
 };
 
 /**
- * Get All Registered Vault Users & Devices
+ * Get All Registered Vault Users (Real DB fields only, no fabricated devices or recovery keys)
  * GET /api/v1/admin/users
  */
 exports.getAllUsers = async (req, res, next) => {
   try {
-    const users = await User.find().select('-passwordHash -refreshTokens');
+    const users = await User.find().select('_id email createdAt updatedAt accountStatus');
 
     const usersWithStats = await Promise.all(
       users.map(async (u) => {
@@ -118,17 +150,7 @@ exports.getAllUsers = async (req, res, next) => {
           email: u.email,
           createdAt: u.createdAt,
           updatedAt: u.updatedAt,
-          recoveryKey: u.recoveryKey || ('REC-' + u._id.toString().substring(0, 4).toUpperCase() + '-SECURE'),
           accountStatus: u.accountStatus || 'ACTIVE',
-          devices: u.devices && u.devices.length > 0 ? u.devices : [
-            {
-              deviceId: 'android-' + u._id.toString().substring(0, 6),
-              deviceName: "Suleman's Android Device",
-              osVersion: "Android 14 (API 34)",
-              ipAddress: "192.168.100.103",
-              lastSync: u.updatedAt
-            }
-          ],
           totalVaultItems: itemCount
         };
       })
@@ -137,43 +159,6 @@ exports.getAllUsers = async (req, res, next) => {
     res.json({
       success: true,
       data: usersWithStats
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
-/**
- * Emergency Password & Account Reset
- * POST /api/v1/admin/users/:id/reset
- */
-exports.resetUserPassword = async (req, res, next) => {
-  try {
-    const { id } = req.params;
-    const { newPassword } = req.body;
-
-    const user = await User.findById(id);
-    if (!user) {
-      return res.status(404).json({ success: false, error: 'User not found' });
-    }
-
-    const bcrypt = require('bcryptjs');
-    const saltRounds = 12;
-    const tempPassword = newPassword || ('Reset@' + Math.random().toString(36).substring(2, 8) + '!');
-    user.passwordHash = await bcrypt.hash(tempPassword, saltRounds);
-    user.accountStatus = 'ACTIVE';
-    user.recoveryKey = 'REC-' + Math.random().toString(36).substring(2, 8).toUpperCase() + '-' + Math.random().toString(36).substring(2, 8).toUpperCase();
-    await user.save();
-
-    res.json({
-      success: true,
-      message: 'Password reset successfully. Recovery credentials generated.',
-      data: {
-        userId: user._id,
-        email: user.email,
-        temporaryPassword: tempPassword,
-        newRecoveryKey: user.recoveryKey
-      }
     });
   } catch (error) {
     next(error);
@@ -217,11 +202,19 @@ exports.getThreatTimeSeries = async (req, res, next) => {
 };
 
 /**
- * Seed Demo Threat Events for Presentation & Testing
+ * Seed Demo Threat Events for Presentation & Testing (Disabled in production)
  * POST /api/v1/admin/seed-threats
  */
 exports.seedDemoThreats = async (req, res, next) => {
   try {
+    // WHY: Demo data seeding must never be callable in production environments.
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(403).json({
+        success: false,
+        error: 'Demo threat seeding is disabled in production mode.'
+      });
+    }
+
     const count = await ThreatLog.countDocuments();
     if (count > 0 && req.query.force !== 'true') {
       return res.json({

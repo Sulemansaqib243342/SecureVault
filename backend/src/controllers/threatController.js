@@ -1,4 +1,5 @@
 const ThreatLog = require('../models/ThreatLog');
+const { threatReportSchema } = require('../utils/validators');
 
 /**
  * Anonymized Threat Telemetry Reporting
@@ -6,26 +7,27 @@ const ThreatLog = require('../models/ThreatLog');
  */
 exports.reportThreat = async (req, res, next) => {
   try {
-    const { threatCategory, riskLevel, details, metadata } = req.body;
-
-    if (!threatCategory || !riskLevel || !details) {
+    const parseResult = threatReportSchema.safeParse(req.body);
+    if (!parseResult.success) {
       return res.status(400).json({
         success: false,
-        error: 'threatCategory, riskLevel, and details are required fields'
+        error: parseResult.error.errors[0].message,
       });
     }
+
+    const { threatCategory, riskLevel, details, metadata } = parseResult.data;
 
     const log = await ThreatLog.create({
       threatCategory,
       riskLevel,
       details,
-      metadata: metadata || {}
+      metadata,
     });
 
     res.status(201).json({
       success: true,
       message: 'Threat event logged successfully',
-      threatId: log._id
+      threatId: log._id,
     });
   } catch (error) {
     next(error);
@@ -33,12 +35,13 @@ exports.reportThreat = async (req, res, next) => {
 };
 
 /**
- * Public or authenticated threat query
+ * Admin-only Threat Telemetry Feed
  * GET /api/v1/threats
  */
 exports.getRecentThreats = async (req, res, next) => {
   try {
-    const limit = parseInt(req.query.limit) || 20;
+    const parsedLimit = parseInt(req.query.limit, 10);
+    const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 100) : 20;
     const threats = await ThreatLog.find()
       .sort({ reportedAt: -1 })
       .limit(limit);
@@ -46,7 +49,7 @@ exports.getRecentThreats = async (req, res, next) => {
     res.json({
       success: true,
       count: threats.length,
-      data: threats
+      data: threats,
     });
   } catch (error) {
     next(error);

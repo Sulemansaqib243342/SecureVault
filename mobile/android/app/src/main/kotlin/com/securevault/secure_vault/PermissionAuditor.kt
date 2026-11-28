@@ -122,13 +122,22 @@ class PermissionAuditor(private val context: Context) {
         "com.google.android.youtube"
     )
 
-    fun getInstalledApps(): List<Map<String, Any?>> {
+    fun getInstalledApps(weights: Map<String, Any?>? = null): List<Map<String, Any?>> {
+        val wPerPerm = (weights?.get("perDangerousPermission") as? Number)?.toInt() ?: 10
+        val wSms = (weights?.get("smsAccess") as? Number)?.toInt() ?: 30
+        val wSpyware = (weights?.get("spywareCombo") as? Number)?.toInt() ?: 35
+        val wMicCam = (weights?.get("micOrCamera") as? Number)?.toInt() ?: 15
+        val wContactsNet = (weights?.get("contactsInternet") as? Number)?.toInt() ?: 25
+        val wOverlay = (weights?.get("overlay") as? Number)?.toInt() ?: 30
+        val wSysMult = (weights?.get("systemAppMultiplier") as? Number)?.toDouble() ?: 0.2
+        val wPlayMult = (weights?.get("playStoreMultiplier") as? Number)?.toDouble() ?: 0.4
+
         val pm = context.packageManager
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            PackageManager.GET_PERMISSIONS
+            PackageManager.GET_PERMISSIONS or PackageManager.GET_SIGNING_CERTIFICATES
         } else {
             @Suppress("DEPRECATION")
-            PackageManager.GET_PERMISSIONS
+            PackageManager.GET_PERMISSIONS or PackageManager.GET_SIGNATURES
         }
 
         val installedPackages: List<PackageInfo> = try {
@@ -185,84 +194,41 @@ class PermissionAuditor(private val context: Context) {
                 }
             }
 
-            // Calculate cybersecurity risk score (0 - 100)
-            var score = dangerousList.size * 10
+            // Calculate cybersecurity risk score (0 - 100) using configured weights
+            var score = dangerousList.size * wPerPerm
             val riskReasons = mutableListOf<String>()
 
             // Heuristic Rule 1: SMS access (can read 2FA OTP codes)
             if (hasSms && !isSystemApp) {
-                score += 30
+                score += wSms
                 riskReasons.add("Can intercept SMS and two-factor authentication (2FA) OTP codes.")
             }
 
             // Heuristic Rule 2: Spyware combo (Mic + Camera + Location)
             if (hasMic && hasCamera && hasLocation && !isSystemApp) {
-                score += 35
+                score += wSpyware
                 riskReasons.add("Requests Microphone, Camera, and Location simultaneously (surveillance pattern).")
             } else if (hasMic && !isSystemApp) {
-                score += 15
+                score += wMicCam
                 riskReasons.add("Can record audio via microphone.")
             } else if (hasCamera && !isSystemApp) {
-                score += 15
+                score += wMicCam
                 riskReasons.add("Can capture photos and video.")
             }
 
             // Heuristic Rule 3: Data exfiltration combo (Contacts + Internet)
             if (hasContacts && hasInternet && !isSystemApp) {
-                score += 25
+                score += wContactsNet
                 riskReasons.add("Can read contact address book and transmit over the Internet.")
             }
 
             // Heuristic Rule 4: Screen overlay (Clickjacking / phishing overlay danger)
             if (hasOverlay && !isSystemApp) {
-                score += 30
+                score += wOverlay
                 riskReasons.add("Can draw over other applications (potential clickjacking or fake login screens).")
             }
 
-            val pkgLower = pkg.packageName.lowercase()
-            val nameLower = appName.lowercase()
-
-            // 1. Banking & Financial Applications (Pakistan & Global)
-            val isBanking = trustedBankingApps.contains(pkg.packageName) ||
-                    pkgLower.contains("bank") || pkgLower.contains("wallet") || pkgLower.contains("fintech") ||
-                    nameLower.contains("jazzcash") || nameLower.contains("easypaisa") ||
-                    nameLower.contains("meezan") || nameLower.contains("hbl") ||
-                    nameLower.contains("abl") || nameLower.contains("ubl") ||
-                    nameLower.contains("mcb") || nameLower.contains("alfa") ||
-                    nameLower.contains("faysal") || nameLower.contains("askari") ||
-                    nameLower.contains("bop") || nameLower.contains("js bank") ||
-                    nameLower.contains("sadapay") || nameLower.contains("nayapay") ||
-                    nameLower.contains("zindigi") || nameLower.contains("upaisa") ||
-                    nameLower.contains("konnect")
-
-            // 2. Mobility, Ride-Hailing, Delivery & Navigation
-            val isMobility = trustedMobilityApps.contains(pkg.packageName) ||
-                    pkgLower.contains("indriver") || pkgLower.contains("indrive") ||
-                    pkgLower.contains("bykea") || pkgLower.contains("careem") ||
-                    pkgLower.contains("yango") || pkgLower.contains("uber") ||
-                    pkgLower.contains("foodpanda") || pkgLower.contains("daraz") ||
-                    nameLower.contains("indrive") || nameLower.contains("indriver") ||
-                    nameLower.contains("bykea") || nameLower.contains("careem") ||
-                    nameLower.contains("yango") || nameLower.contains("uber") ||
-                    nameLower.contains("foodpanda") || nameLower.contains("daraz") ||
-                    nameLower.contains("maps")
-
-            // 3. Social Media & Communication
-            val isCommunication = trustedCommunicationApps.contains(pkg.packageName) ||
-                    nameLower.contains("whatsapp") || nameLower.contains("telegram") ||
-                    nameLower.contains("signal") || nameLower.contains("messenger") ||
-                    nameLower.contains("instagram") || nameLower.contains("facebook") ||
-                    nameLower.contains("snapchat") || nameLower.contains("tiktok")
-
-            // 4. Utility / Productivity
-            val isUtility = trustedUtilityApps.contains(pkg.packageName) ||
-                    pkgLower.startsWith("com.google.android.") ||
-                    pkgLower.startsWith("com.android.") ||
-                    pkgLower.startsWith("com.sec.android.")
-
-            val isVerifiedApp = isBanking || isMobility || isCommunication || isUtility
-
-            // Installer source verification (Google Play Store verification)
+            // Installer source verification (Google Play Store) & signing cert presence
             val installer = try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     pm.getInstallSourceInfo(pkg.packageName).installingPackageName
@@ -272,31 +238,37 @@ class PermissionAuditor(private val context: Context) {
                 }
             } catch (_: Exception) { null }
             val isPlayStore = installer == "com.android.vending"
+            val hasSigningCert = hasValidSigningCertificate(pkg)
+
+            // Exact package-name allowlist ONLY (no substring matching on app names)
+            // Must also be installed from Play Store or be a system app with a valid signing cert.
+            val isBanking = trustedBankingApps.contains(pkg.packageName) && (isPlayStore || isSystemApp) && hasSigningCert
+            val isMobility = trustedMobilityApps.contains(pkg.packageName) && (isPlayStore || isSystemApp) && hasSigningCert
+            val isCommunication = trustedCommunicationApps.contains(pkg.packageName) && (isPlayStore || isSystemApp) && hasSigningCert
+            val isUtility = trustedUtilityApps.contains(pkg.packageName) && (isPlayStore || isSystemApp) && hasSigningCert
+
+            val isVerifiedApp = isBanking || isMobility || isCommunication || isUtility
 
             if (isBanking) {
-                // Banking permissions (SMS for OTP, Contacts for funds transfer, Phone State for device binding)
                 score = 8
                 riskReasons.clear()
-                riskReasons.add("Verified Financial App: SMS (OTP auto-read) and device binding permissions are required for banking compliance.")
+                riskReasons.add("Verified Financial App (Play Store + Exact Package): SMS/device binding are required for banking compliance.")
             } else if (isMobility) {
-                // Mobility & Ride-Hailing permissions (Location for pickup, Phone for driver call, Overlay for ride status)
                 score = 10
                 riskReasons.clear()
-                riskReasons.add("Verified Mobility/Logistics App: Location, driver calling, and ride status overlay are essential transportation features.")
+                riskReasons.add("Verified Mobility App (Play Store + Exact Package): Location and overlay are essential ride features.")
             } else if (isCommunication) {
-                // Social & Communication permissions (Camera, Mic, Contacts)
                 score = 10
                 riskReasons.clear()
-                riskReasons.add("Verified Communication App: Camera, microphone, and contacts permissions are required for messaging & media.")
+                riskReasons.add("Verified Communication App (Play Store + Exact Package): Camera, mic, and contacts are required for messaging.")
             } else if (isUtility) {
                 score = 8
                 riskReasons.clear()
-                riskReasons.add("Verified System/Productivity App: Certified vendor signature.")
+                riskReasons.add("Verified System/Productivity App (Play Store + Exact Package).")
             } else if (isSystemApp) {
-                score = (score * 0.2).toInt()
+                score = (score * wSysMult).toInt()
             } else if (isPlayStore) {
-                // Verified Google Play Protect application
-                score = (score * 0.4).toInt()
+                score = (score * wPlayMult).toInt()
             }
 
             score = score.coerceIn(0, 100)
@@ -335,6 +307,22 @@ class PermissionAuditor(private val context: Context) {
 
         // Sort by risk score descending (highest risk first)
         return resultList.sortedByDescending { (it["riskScore"] as? Int) ?: 0 }
+    }
+
+    private fun hasValidSigningCertificate(pkg: PackageInfo): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = pkg.signingInfo ?: return false
+                val signers = if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
+                signers != null && signers.isNotEmpty()
+            } else {
+                @Suppress("DEPRECATION")
+                val sigs = pkg.signatures
+                sigs != null && sigs.isNotEmpty()
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun openAppDetails(packageName: String): Boolean {

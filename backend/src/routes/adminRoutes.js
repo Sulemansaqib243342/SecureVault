@@ -2,15 +2,15 @@ const express = require('express');
 const router = express.Router();
 const adminController = require('../controllers/adminController');
 const adminAuth = require('../middleware/adminAuth');
+const { adminLoginLimiter } = require('../middleware/rateLimiter');
 
-// Public admin login
-router.post('/login', adminController.adminLogin);
+// Public admin login with strict rate limiting against brute-force attacks
+router.post('/login', adminLoginLimiter, adminController.adminLogin);
 
-// Protected telemetry endpoints
+// Protected telemetry & user metadata endpoints (require valid admin JWT)
 router.get('/stats/overview', adminAuth, adminController.getOverviewStats);
 router.get('/stats/threats', adminAuth, adminController.getThreatTimeSeries);
-router.get('/users', adminController.getAllUsers);
-router.post('/users/:id/reset', adminController.resetUserPassword);
-router.post('/seed-threats', adminController.seedDemoThreats); // accessible for setup / defense demo
+router.get('/users', adminAuth, adminController.getAllUsers);
+router.post('/seed-threats', adminAuth, adminController.seedDemoThreats);
 
 module.exports = router;

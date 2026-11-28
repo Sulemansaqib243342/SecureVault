@@ -12,6 +12,8 @@ async function runTests() {
   const errorHandler = require('./src/middleware/errorHandler');
   const authRoutes = require('./src/routes/authRoutes');
   const vaultRoutes = require('./src/routes/vaultRoutes');
+  const threatRoutes = require('./src/routes/threatRoutes');
+  const adminRoutes = require('./src/routes/adminRoutes');
 
   await connectDB();
 
@@ -20,6 +22,9 @@ async function runTests() {
   app.get('/api/v1/health', (req, res) => res.json({ success: true, status: 'ONLINE' }));
   app.use('/api/v1/auth', authRoutes);
   app.use('/api/v1/vault', vaultRoutes);
+  app.use('/api/v1/threats', threatRoutes);
+  app.use('/api/v1/admin', adminRoutes);
+  app.use('*', (req, res) => res.status(404).json({ success: false, error: 'Not found' }));
   app.use(errorHandler);
 
   const server = app.listen(0);
@@ -85,7 +90,7 @@ async function runTests() {
     console.log('4. Token Refresh:', ref.status === 200 && ref.data.accessToken ? '✅ PASS' : '❌ FAIL');
     const newAccessToken = ref.data.accessToken;
 
-    // 5. Vault Sync (Zero-Knowledge Sync)
+    // 5. Vault Sync (Zero-Knowledge Sync — no plaintext title/itemType)
     const syncRes = await request(
       '/api/v1/vault/sync',
       'POST',
@@ -97,7 +102,6 @@ async function runTests() {
             ciphertext: 'base64EncryptedCiphertext==',
             iv: 'base64IV==',
             authTag: 'base64AuthTag==',
-            itemType: 'login',
             version: 1,
             updatedAt: Date.now(),
             isDeleted: false,
@@ -106,9 +110,43 @@ async function runTests() {
       },
       newAccessToken
     );
-    console.log('5. Vault Sync (LWW):', syncRes.status === 200 && syncRes.data.serverChanges.length > 0 ? '✅ PASS' : '❌ FAIL');
+    const hasNoPlaintextMeta = syncRes.data.serverChanges.length > 0 &&
+      syncRes.data.serverChanges[0].title === undefined &&
+      syncRes.data.serverChanges[0].itemType === undefined;
+    console.log('5. Vault Sync (LWW, zero metadata):', syncRes.status === 200 && hasNoPlaintextMeta ? '✅ PASS' : '❌ FAIL');
 
-    console.log('\n🎉 ALL BACKEND API ENDPOINTS VERIFIED & WORKING PERFECTLY!');
+    // 5b. Fake Google Auth (email-only without ID token) must be rejected (400 or 503)
+    const fakeGoogle = await request('/api/v1/auth/google', 'POST', { email: 'victim@gmail.com' });
+    console.log('5b. Email-only /auth/google rejected:', (fakeGoogle.status === 400 || fakeGoogle.status === 503) ? '✅ PASS' : `❌ FAIL (${fakeGoogle.status})`);
+
+    // 6. Phase 1 Security: Unauthenticated admin & threat feed routes must return 401
+    const unauthUsers = await request('/api/v1/admin/users', 'GET');
+    console.log('6. Unauth GET /admin/users -> 401:', unauthUsers.status === 401 ? '✅ PASS' : `❌ FAIL (${unauthUsers.status})`);
+
+    const unauthSeed = await request('/api/v1/admin/seed-threats', 'POST');
+    console.log('7. Unauth POST /admin/seed-threats -> 401:', unauthSeed.status === 401 ? '✅ PASS' : `❌ FAIL (${unauthSeed.status})`);
+
+    const unauthThreats = await request('/api/v1/threats', 'GET');
+    console.log('8. Unauth GET /threats -> 401:', unauthThreats.status === 401 ? '✅ PASS' : `❌ FAIL (${unauthThreats.status})`);
+
+    // 7. Removed reset route must return 404
+    const removedReset = await request('/api/v1/admin/users/123/reset', 'POST');
+    console.log('9. Removed POST /admin/users/:id/reset -> 404:', removedReset.status === 404 ? '✅ PASS' : `❌ FAIL (${removedReset.status})`);
+
+    // 8. User token must NOT be accepted on admin routes
+    const userOnAdmin = await request('/api/v1/admin/users', 'GET', null, newAccessToken);
+    console.log('10. User JWT rejected on /admin/users -> 401:', userOnAdmin.status === 401 ? '✅ PASS' : `❌ FAIL (${userOnAdmin.status})`);
+
+    // 9. Threat report zod validation (rejects invalid metadata key)
+    const badThreat = await request('/api/v1/threats/report', 'POST', {
+      threatCategory: 'PHISHING_URL',
+      riskLevel: 'HIGH',
+      details: 'Test phishing report',
+      metadata: { injectedKey: 'evil' },
+    });
+    console.log('11. Threat report rejects unknown metadata -> 400:', badThreat.status === 400 ? '✅ PASS' : `❌ FAIL (${badThreat.status})`);
+
+    console.log('\n🎉 ALL BACKEND API & SECURITY ENDPOINTS VERIFIED!');
   } catch (err) {
     console.error('Test error:', err);
   } finally {

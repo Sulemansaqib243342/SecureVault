@@ -1,9 +1,16 @@
 package com.securevault.secure_vault
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import android.os.Bundle
+import android.provider.Telephony
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import kotlin.concurrent.thread
 
@@ -12,8 +19,11 @@ import kotlin.concurrent.thread
 class MainActivity : FlutterFragmentActivity() {
     private val PERMISSIONS_CHANNEL = "com.securevault.app/permissions"
     private val WIFI_CHANNEL = "com.securevault.app/wifi"
+    private val SMS_EVENT_CHANNEL = "com.securevault.app/sms_events"
+
     private lateinit var permissionAuditor: PermissionAuditor
     private lateinit var wifiSecurityScanner: WifiSecurityScanner
+    private var smsReceiver: BroadcastReceiver? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -22,7 +32,6 @@ class MainActivity : FlutterFragmentActivity() {
 
         // WHY FLAG_SECURE: Prevents screenshots, video screen capture,
         // and blanks out the app screen preview in Android's recent apps switcher.
-        // Critical defense for a password vault and cybersecurity suite.
         window.setFlags(
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE
@@ -36,10 +45,10 @@ class MainActivity : FlutterFragmentActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getInstalledAppsWithPermissions" -> {
-                        // Run package scanning on background thread so UI doesn't stutter
+                        val weights = call.argument<Map<String, Any?>>("weights")
                         thread {
                             try {
-                                val apps = permissionAuditor.getInstalledApps()
+                                val apps = permissionAuditor.getInstalledApps(weights)
                                 runOnUiThread {
                                     result.success(apps)
                                 }
@@ -49,6 +58,11 @@ class MainActivity : FlutterFragmentActivity() {
                                 }
                             }
                         }
+                    }
+                    "isFlagSecureActive" -> {
+                        val flags = window?.attributes?.flags ?: 0
+                        val active = (flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+                        result.success(active)
                     }
                     "openAppDetails" -> {
                         val packageName = call.argument<String>("packageName")
@@ -61,10 +75,10 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                     "openAutofillSettings" -> {
                         try {
-                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                                val intent = android.content.Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                val intent = Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
                                     data = android.net.Uri.parse("package:$packageName")
-                                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 }
                                 startActivity(intent)
                                 result.success(true)
@@ -73,8 +87,8 @@ class MainActivity : FlutterFragmentActivity() {
                             }
                         } catch (e: Exception) {
                             try {
-                                val intent = android.content.Intent(android.provider.Settings.ACTION_SETTINGS).apply {
-                                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                val intent = Intent(android.provider.Settings.ACTION_SETTINGS).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 }
                                 startActivity(intent)
                                 result.success(true)
@@ -121,5 +135,46 @@ class MainActivity : FlutterFragmentActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, SMS_EVENT_CHANNEL)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    unregisterSmsReceiver()
+                    smsReceiver = object : BroadcastReceiver() {
+                        override fun onReceive(ctx: Context?, intent: Intent?) {
+                            if (intent?.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
+                            val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
+                            val body = messages.joinToString(" ") { it.messageBody ?: "" }.trim()
+                            if (body.isNotEmpty()) {
+                                events?.success(body)
+                            }
+                        }
+                    }
+                    val filter = IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        registerReceiver(smsReceiver, filter, RECEIVER_EXPORTED)
+                    } else {
+                        registerReceiver(smsReceiver, filter)
+                    }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    unregisterSmsReceiver()
+                }
+            })
+    }
+
+    private fun unregisterSmsReceiver() {
+        smsReceiver?.let {
+            try {
+                unregisterReceiver(it)
+            } catch (_: Exception) {}
+        }
+        smsReceiver = null
+    }
+
+    override fun onDestroy() {
+        unregisterSmsReceiver()
+        super.onDestroy()
     }
 }

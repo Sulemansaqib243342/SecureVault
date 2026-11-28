@@ -28,11 +28,9 @@ const syncVault = async (req, res, next) => {
         await VaultItem.create({
           userId,
           itemId: change.itemId,
-          title: change.title || 'Item',
           ciphertext: change.ciphertext,
           iv: change.iv,
           authTag: change.authTag,
-          itemType: change.itemType,
           version: change.version,
           updatedAt: change.updatedAt,
           isDeleted: change.isDeleted,
@@ -41,11 +39,9 @@ const syncVault = async (req, res, next) => {
         // Item exists: Compare client timestamp vs server timestamp (LWW)
         if (change.updatedAt > existing.updatedAt) {
           // Client modification is newer -> Client wins
-          existing.title = change.title || existing.title;
           existing.ciphertext = change.ciphertext;
           existing.iv = change.iv;
           existing.authTag = change.authTag;
-          existing.itemType = change.itemType;
           existing.version = change.version;
           existing.updatedAt = change.updatedAt;
           existing.isDeleted = change.isDeleted;
@@ -66,11 +62,9 @@ const syncVault = async (req, res, next) => {
       syncTimestamp,
       serverChanges: serverChanges.map((item) => ({
         itemId: item.itemId,
-        title: item.title || 'Item',
         ciphertext: item.ciphertext,
         iv: item.iv,
         authTag: item.authTag,
-        itemType: item.itemType,
         version: item.version,
         updatedAt: item.updatedAt,
         isDeleted: item.isDeleted,

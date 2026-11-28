@@ -104,11 +104,11 @@ class WifiSecurityScanner(private val context: Context) {
             NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL
         ) == true
 
-        // Find security type from scan results if matching SSID/BSSID
-        var securityType = "WPA2-PSK"
-        var isWpa3 = false
+        // Find security type & WPS capability from real scan results if matching SSID/BSSID
+        var securityType = "Unknown (Scan Unavailable)"
         var isOpen = false
         var isWep = false
+        var hasWps = false
 
         try {
             val scanResults = wifiManager.scanResults ?: emptyList()
@@ -117,10 +117,10 @@ class WifiSecurityScanner(private val context: Context) {
 
             if (matchedAp != null) {
                 val caps = matchedAp.capabilities.uppercase()
+                hasWps = caps.contains("[WPS]")
                 when {
                     caps.contains("SAE") || caps.contains("WPA3") -> {
                         securityType = "WPA3 (Personal)"
-                        isWpa3 = true
                     }
                     caps.contains("WPA2") -> securityType = "WPA2-PSK (AES)"
                     caps.contains("WPA") -> securityType = "WPA-PSK (TKIP - Deprecated)"
@@ -149,6 +149,11 @@ class WifiSecurityScanner(private val context: Context) {
         } else if (securityType.contains("TKIP")) {
             riskScore += 40
             riskFactors.add("TKIP Cipher: Vulnerable to packet injection attacks.")
+        }
+
+        if (hasWps) {
+            riskScore += 15
+            riskFactors.add("WPS Enabled: Wi-Fi Protected Setup PINs can be brute-forced offline (Reaver/Pixie Dust).")
         }
 
         if (isCaptivePortal) {
@@ -187,6 +192,7 @@ class WifiSecurityScanner(private val context: Context) {
         result["dnsServers"] = dnsServers
         result["securityType"] = securityType
         result["isOpen"] = isOpen
+        result["hasWps"] = hasWps
         result["isCaptivePortal"] = isCaptivePortal
         result["riskScore"] = riskScore
         result["status"] = status
@@ -227,6 +233,7 @@ class WifiSecurityScanner(private val context: Context) {
                         "bssid" to scan.BSSID,
                         "capabilities" to scan.capabilities,
                         "security" to security,
+                        "hasWps" to caps.contains("[WPS]"),
                         "level" to scan.level, // RSSI in dBm
                         "frequency" to scan.frequency,
                         "isOpen" to (security == "OPEN")
@@ -234,8 +241,8 @@ class WifiSecurityScanner(private val context: Context) {
                 )
             }
 
-            // Fallback: If scan results are empty (Android 10+ throttling),
-            // synthesize the active connection so the current Wi-Fi network is always visible
+            // Fallback when Android 10+ throttles Wi-Fi scans:
+            // Do NOT fabricate capabilities; mark security as "Unknown".
             if (results.isEmpty()) {
                 @Suppress("DEPRECATION")
                 val activeInfo = wifiManager.connectionInfo
@@ -249,11 +256,13 @@ class WifiSecurityScanner(private val context: Context) {
                             mapOf(
                                 "ssid" to activeSsid,
                                 "bssid" to (activeInfo.bssid ?: "00:00:00:00:00:00"),
-                                "capabilities" to "[WPA2-PSK-CCMP][ESS]",
-                                "security" to "WPA2",
+                                "capabilities" to "",
+                                "security" to "Unknown",
+                                "hasWps" to false,
                                 "level" to activeInfo.rssi,
                                 "frequency" to activeInfo.frequency,
-                                "isOpen" to false
+                                "isOpen" to false,
+                                "scanThrottled" to true
                             )
                         )
                     }

@@ -1,6 +1,9 @@
+import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import '../../../core/crypto/vault_crypto.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_endpoints.dart';
 
@@ -10,6 +13,7 @@ class AuthProvider extends ChangeNotifier {
 
   static const String _keyUserEmail = 'sv_user_email';
   static const String _keyUserSalt = 'sv_user_salt';
+  static const String _googleWebClientId = String.fromEnvironment('GOOGLE_CLIENT_ID');
 
   bool _isLoggedIn = false;
   bool _isLoading = false;
@@ -119,23 +123,44 @@ class AuthProvider extends ChangeNotifier {
     return false;
   }
 
-  Future<bool> loginWithGoogle({
-    required String email,
-    String? displayName,
-    String? salt,
-  }) async {
+  /// Authenticates using native Google Sign-In and verifies the Google ID token
+  /// on the backend. Never trusts client-submitted emails or offline fallbacks.
+  Future<bool> loginWithGoogle() async {
     _isLoading = true;
     _errorMessage = null;
     notifyListeners();
 
     try {
+      final googleSignIn = GoogleSignIn(
+        scopes: const ['email', 'profile'],
+        serverClientId: _googleWebClientId.isNotEmpty ? _googleWebClientId : null,
+      );
+
+      final googleUser = await googleSignIn.signIn();
+      if (googleUser == null) {
+        _errorMessage = 'Google sign-in was cancelled.';
+        _isLoading = false;
+        notifyListeners();
+        return false;
+      }
+
+      final googleAuth = await googleUser.authentication;
+      final idToken = googleAuth.idToken;
+      if (idToken == null || idToken.isEmpty) {
+        _errorMessage = 'Could not obtain a Google ID token. Ensure GOOGLE_CLIENT_ID is configured.';
+        _isLoading = false;
+        notifyListeners();
+        return false;
+      }
+
+      final saltBytes = VaultCrypto.generateSalt(16);
+      final saltHex = base64UrlEncode(saltBytes);
+
       final res = await _apiClient.client.post(
         ApiEndpoints.googleAuth,
         data: {
-          'email': email.trim().toLowerCase(),
-          'displayName': displayName ?? email.split('@').first,
-          'googleId': 'google_${email.hashCode.abs()}',
-          'salt': salt ?? '',
+          'idToken': idToken,
+          'salt': saltHex,
         },
       );
 
@@ -157,15 +182,8 @@ class AuthProvider extends ChangeNotifier {
         _errorMessage = res.data['error'] ?? 'Google authentication failed';
       }
     } catch (e) {
-      // Seamless offline / local fallback: activate local vault mode with Google profile
-      _userEmail = email.trim().toLowerCase();
-      _userSalt = salt ?? 'local_user_salt_${email.hashCode.abs()}';
-      await _storage.write(key: _keyUserEmail, value: _userEmail);
-      await _storage.write(key: _keyUserSalt, value: _userSalt);
-      _isLoggedIn = true;
-      _isLoading = false;
-      notifyListeners();
-      return true;
+      // WHY: Never silently log a user in on exception; fail closed and report error.
+      _errorMessage = _parseError(e);
     }
 
     _isLoading = false;
@@ -204,6 +222,6 @@ class AuthProvider extends ChangeNotifier {
       }
       return 'Network error: ${e.message}';
     }
-    return 'An unexpected error occurred. Please try again.';
+    return 'Google authentication failed: $e';
   }
 }
