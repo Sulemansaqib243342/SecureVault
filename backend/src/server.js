@@ -84,7 +84,14 @@ const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173,http:
   .filter(Boolean);
 
 // Security Middlewares
-app.use(helmet());
+// WHY crossOriginResourcePolicy: 'cross-origin': Helmet's default 'same-origin'
+// blocks cross-origin fetch() responses from the Admin Portal (e.g. localhost:5173
+// or a separate Vercel admin domain) even when CORS headers allow the origin.
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+  })
+);
 app.use(
   cors({
     origin: (origin, callback) => {
