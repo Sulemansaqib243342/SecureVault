@@ -30,12 +30,12 @@ class MainActivity : FlutterFragmentActivity() {
         permissionAuditor = PermissionAuditor(applicationContext)
         wifiSecurityScanner = WifiSecurityScanner(applicationContext)
 
-        // WHY FLAG_SECURE: Prevents screenshots, video screen capture,
-        // and blanks out the app screen preview in Android's recent apps switcher.
-        window.setFlags(
-            WindowManager.LayoutParams.FLAG_SECURE,
-            WindowManager.LayoutParams.FLAG_SECURE
-        )
+        // TEMP: FLAG_SECURE temporarily disabled for UI screenshot review.
+        // Re-enable before final release / viva!
+        // window.setFlags(
+        //     WindowManager.LayoutParams.FLAG_SECURE,
+        //     WindowManager.LayoutParams.FLAG_SECURE
+        // )
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
