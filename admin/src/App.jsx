@@ -518,34 +518,7 @@ export default function App() {
 
           {/* Right Controls */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            {/* Live Monitoring Pill */}
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '5px 12px',
-                background: 'rgba(16, 185, 129, 0.1)',
-                border: '1px solid rgba(16, 185, 129, 0.25)',
-                borderRadius: '20px',
-                fontSize: '12px',
-                color: '#059669',
-                fontWeight: 600,
-              }}
-            >
-              <span
-                style={{
-                  width: '6px',
-                  height: '6px',
-                  borderRadius: '50%',
-                  background: '#059669',
-                  boxShadow: '0 0 8px #059669',
-                }}
-              />
-              Live monitoring
-            </div>
-
-            {/* Refresh Button */}
+{/* Refresh Button */}
             <button
               onClick={fetchData}
               style={{
@@ -834,7 +807,7 @@ export default function App() {
                     {/* Phishing URLs */}
                     <div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', marginBottom: '6px' }}>
-                        <span style={{ color: '#E2E8F0' }}>Phishing URLs blocked</span>
+                        <span style={{ color: '#1E293B' }}>Phishing URLs blocked</span>
                         <span style={{ color: '#64748B' }}>6 / 37.5%</span>
                       </div>
                       <div style={{ height: '6px', background: '#E2E8F0', borderRadius: '4px', overflow: 'hidden' }}>
@@ -845,7 +818,7 @@ export default function App() {
                     {/* Smishing / SMS */}
                     <div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', marginBottom: '6px' }}>
-                        <span style={{ color: '#E2E8F0' }}>Smishing / SMS scams intercepted</span>
+                        <span style={{ color: '#1E293B' }}>Smishing / SMS scams intercepted</span>
                         <span style={{ color: '#64748B' }}>4 / 25%</span>
                       </div>
                       <div style={{ height: '6px', background: '#E2E8F0', borderRadius: '4px', overflow: 'hidden' }}>
@@ -856,7 +829,7 @@ export default function App() {
                     {/* Malicious Apps */}
                     <div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', marginBottom: '6px' }}>
-                        <span style={{ color: '#E2E8F0' }}>Malicious / high-risk apps</span>
+                        <span style={{ color: '#1E293B' }}>Malicious / high-risk apps</span>
                         <span style={{ color: '#64748B' }}>2 / 12.5%</span>
                       </div>
                       <div style={{ height: '6px', background: '#E2E8F0', borderRadius: '4px', overflow: 'hidden' }}>
@@ -867,7 +840,7 @@ export default function App() {
                     {/* Unsecured Wi-Fi */}
                     <div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', marginBottom: '6px' }}>
-                        <span style={{ color: '#E2E8F0' }}>Unsecured / rogue Wi-Fi networks</span>
+                        <span style={{ color: '#1E293B' }}>Unsecured / rogue Wi-Fi networks</span>
                         <span style={{ color: '#64748B' }}>4 / 25%</span>
                       </div>
                       <div style={{ height: '6px', background: '#E2E8F0', borderRadius: '4px', overflow: 'hidden' }}>
@@ -1205,7 +1178,7 @@ export default function App() {
                   <div style={{ fontSize: '28px', fontWeight: 700, color: '#0F172A' }}>
                     {filteredThreats.length}
                   </div>
-                  <div style={{ fontSize: '13px', fontWeight: 600, color: '#E2E8F0', marginTop: '4px' }}>
+                  <div style={{ fontSize: '13px', fontWeight: 600, color: '#1E293B', marginTop: '4px' }}>
                     Events in this view
                   </div>
                   <div style={{ fontSize: '11px', color: '#64748B', marginTop: '2px' }}>Current event page</div>
@@ -1216,7 +1189,7 @@ export default function App() {
                   <div style={{ fontSize: '28px', fontWeight: 700, color: '#E11D48' }}>
                     {countCritical}
                   </div>
-                  <div style={{ fontSize: '13px', fontWeight: 600, color: '#E2E8F0', marginTop: '4px' }}>
+                  <div style={{ fontSize: '13px', fontWeight: 600, color: '#1E293B', marginTop: '4px' }}>
                     Critical severity
                   </div>
                   <div style={{ fontSize: '11px', color: '#64748B', marginTop: '2px' }}>Current event page</div>
@@ -1227,7 +1200,7 @@ export default function App() {
                   <div style={{ fontSize: '28px', fontWeight: 700, color: '#EA580C' }}>
                     {countHigh}
                   </div>
-                  <div style={{ fontSize: '13px', fontWeight: 600, color: '#E2E8F0', marginTop: '4px' }}>
+                  <div style={{ fontSize: '13px', fontWeight: 600, color: '#1E293B', marginTop: '4px' }}>
                     High severity
                   </div>
                   <div style={{ fontSize: '11px', color: '#64748B', marginTop: '2px' }}>Current event page</div>
@@ -1345,7 +1318,7 @@ export default function App() {
                             </td>
 
                             {/* Details */}
-                            <td style={{ padding: '14px', color: '#E2E8F0', maxWidth: '340px' }}>
+                            <td style={{ padding: '14px', color: '#1E293B', maxWidth: '340px' }}>
                               {threat.details}
                             </td>
 
@@ -1372,7 +1345,7 @@ export default function App() {
 
                             {/* Detected At */}
                             <td style={{ padding: '14px', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                              <div style={{ color: '#E2E8F0', fontWeight: 500, fontSize: '12px' }}>{timeStr}</div>
+                              <div style={{ color: '#1E293B', fontWeight: 500, fontSize: '12px' }}>{timeStr}</div>
                               <div style={{ color: '#64748B', fontSize: '11px' }}>{dateStr}</div>
                             </td>
                           </tr>
@@ -1644,7 +1617,7 @@ export default function App() {
                         fontFamily: 'monospace',
                       }}
                     >
-                      <span style={{ color: '#E2E8F0' }}>{node}</span>
+                      <span style={{ color: '#1E293B' }}>{node}</span>
                       <span style={{ color: '#059669', fontWeight: 700 }}>ONLINE</span>
                     </div>
                   ))}
