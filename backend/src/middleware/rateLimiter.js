@@ -50,4 +50,16 @@ const apiLimiter = rateLimit({
   },
 });
 
-module.exports = { authLimiter, adminLoginLimiter, threatReportLimiter, apiLimiter };
+// Tight limiter for Cloud Deep Scan (/api/v1/analyze) to protect external API quotas
+const deepScanLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: 'Too many Deep Scan requests. Please try again after 15 minutes.',
+  },
+});
+
+module.exports = { authLimiter, adminLoginLimiter, threatReportLimiter, deepScanLimiter, apiLimiter };

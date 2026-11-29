@@ -20,5 +20,14 @@ Items below were evaluated during the audit and deferred to Future Work with hon
    - *Future Work:* Maintain an updated JSON asset of official vendor signing-certificate SHA-256 fingerprints for Pakistani banks and mobility apps.
 
 5. **API Certificate Pinning (SPKI Pinning)**
-   - *Current State:* Release builds enforce `https://` using the Android OS trust store, and `WifiProvider` runs a TLS sanity check.
-   - *Future Work:* Pin the Render/production backend's SPKI SHA-256 hash (with backup pin) in `Dio` / `OkHttp`.
+   - *Current State:* Release builds enforce `https://` using the Android OS trust store, and `WifiProvider` runs a TLS sanity check + deterministic `/api/v1/wifi/canary` check.
+   - *Future Work:* Pin the production backend's SPKI SHA-256 hash (with a backup pin and documented rotation procedure) in `Dio` / `OkHttp`.
+
+6. **Android 10+ Wi-Fi Restrictions (Explicitly Excluded)**
+   - *ARP-spoof detection via `/proc/net/arp`:* Blocked by SELinux/scoped-proc permissions on Android 10+ (API 29+) for non-system apps.
+   - *Auditing saved Wi-Fi networks:* `WifiManager.getConfiguredNetworks()` returns an empty list for normal apps on Android 10+.
+   - *Router port-scanning / default-credential testing:* Excluded by SecureVault's strictly defensive-only policy.
+
+7. **SMS Scanning While App UI Is Closed**
+   - *Current State:* `RECEIVE_SMS` is opt-in and registered dynamically inside `MainActivity` (`foreground scanning only`).
+   - *Future Work:* A manifest-declared `BroadcastReceiver` with a foreground service or WorkManager notification could evaluate SMS messages when the UI is closed, subject to Google Play `RECEIVE_SMS` policy approval.

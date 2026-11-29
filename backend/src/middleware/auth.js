@@ -12,7 +12,11 @@ const verifyToken = (req, res, next) => {
   const token = authHeader.split(' ')[1];
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_ACCESS_SECRET);
+    // WHY: Enforcing audience 'securevault-user' ensures admin tokens cannot be
+    // accepted on user endpoints.
+    const decoded = jwt.verify(token, process.env.JWT_ACCESS_SECRET, {
+      audience: 'securevault-user',
+    });
     req.user = {
       id: decoded.id,
       email: decoded.email,

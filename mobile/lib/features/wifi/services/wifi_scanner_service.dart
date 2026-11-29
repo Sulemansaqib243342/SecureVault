@@ -45,6 +45,13 @@ class WifiScannerService {
     }
   }
 
+  /// Opens Android system settings for VPN, Private DNS/Wi-Fi, or Location.
+  Future<void> openSystemSettings(String type) async {
+    try {
+      await _channel.invokeMethod('openSystemSettings', {'type': type});
+    } catch (_) {}
+  }
+
   ActiveWifiNetwork _getDisconnectedWifi() {
     return const ActiveWifiNetwork(
       connected: false,

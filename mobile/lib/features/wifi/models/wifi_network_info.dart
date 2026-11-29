@@ -84,6 +84,13 @@ class ActiveWifiNetwork {
   final int riskScore; // 0 - 100
   final WifiSecurityStatus status;
   final List<String> riskFactors;
+  final bool isHiddenSsid;
+  final int channelCongestionCount; // -1 if unavailable on device
+  final bool wpsKnown;
+  final bool isVpnActive;
+  final bool isPrivateDnsActive;
+  final String? privateDnsServer;
+  final bool isLocationEnabled;
 
   const ActiveWifiNetwork({
     required this.connected,
@@ -102,6 +109,13 @@ class ActiveWifiNetwork {
     required this.riskScore,
     required this.status,
     required this.riskFactors,
+    this.isHiddenSsid = false,
+    this.channelCongestionCount = -1,
+    this.wpsKnown = false,
+    this.isVpnActive = false,
+    this.isPrivateDnsActive = false,
+    this.privateDnsServer,
+    this.isLocationEnabled = true,
   });
 
   factory ActiveWifiNetwork.fromMap(Map<dynamic, dynamic> map) {
@@ -131,6 +145,13 @@ class ActiveWifiNetwork {
       status: status,
       riskFactors:
           (map['riskFactors'] as List<dynamic>?)?.cast<String>() ?? [],
+      isHiddenSsid: map['isHiddenSsid'] as bool? ?? false,
+      channelCongestionCount: (map['channelCongestionCount'] as num?)?.toInt() ?? -1,
+      wpsKnown: map['wpsKnown'] as bool? ?? false,
+      isVpnActive: map['isVpnActive'] as bool? ?? false,
+      isPrivateDnsActive: map['isPrivateDnsActive'] as bool? ?? false,
+      privateDnsServer: map['privateDnsServer'] as String?,
+      isLocationEnabled: map['isLocationEnabled'] as bool? ?? true,
     );
   }
 
@@ -151,6 +172,13 @@ class ActiveWifiNetwork {
     'riskScore': riskScore,
     'status': status.name.toUpperCase(),
     'riskFactors': riskFactors,
+    'isHiddenSsid': isHiddenSsid,
+    'channelCongestionCount': channelCongestionCount,
+    'wpsKnown': wpsKnown,
+    'isVpnActive': isVpnActive,
+    'isPrivateDnsActive': isPrivateDnsActive,
+    'privateDnsServer': privateDnsServer,
+    'isLocationEnabled': isLocationEnabled,
   };
 }
 

@@ -50,12 +50,11 @@ exports.adminLogin = async (req, res, next) => {
       });
     }
 
-    // WHY: Sign admin tokens with a dedicated audience ('securevault-admin') and
-    // optional separate secret so user tokens cannot be escalated to admin routes.
-    const adminSecret = process.env.JWT_ADMIN_SECRET || process.env.JWT_ACCESS_SECRET;
+    // WHY: Sign admin tokens with dedicated JWT_ADMIN_SECRET and audience 'securevault-admin'
+    // so user tokens cannot be escalated to admin routes.
     const token = jwt.sign(
       { role: 'admin', email: expectedEmail },
-      adminSecret,
+      process.env.JWT_ADMIN_SECRET,
       { expiresIn: '2h', audience: 'securevault-admin' }
     );
 
@@ -227,57 +226,57 @@ exports.seedDemoThreats = async (req, res, next) => {
       {
         threatCategory: 'PHISHING_URL',
         riskLevel: 'CRITICAL',
-        details: 'Phishing domain impersonating JazzCash: http://jazzcash-biometric-verify.xyz/auth',
-        metadata: { brand: 'JazzCash', tld: 'xyz', protocol: 'http' },
+        details: 'Coarse URL threat indicator triggered (Brand Impersonation, High-Risk TLD)',
+        metadata: { brand: 'JazzCash', tld: 'xyz', protocol: 'http', indicator: 'Brand Impersonation' },
         reportedAt: new Date(Date.now() - 3600000 * 2)
       },
       {
         threatCategory: 'MALICIOUS_SMS',
         riskLevel: 'HIGH',
-        details: 'Smishing scam claiming BISP cash grant: "URGENT: BISP 25,000 RS approved. Claim at http://bisp-claim.top"',
-        metadata: { keywords: 'urgent, bisp, claim', tld: 'top' },
+        details: 'Coarse SMS threat indicator triggered (Social Engineering Urgency Cues)',
+        metadata: { tld: 'top', indicator: 'Urgency_Cash_Grant' },
         reportedAt: new Date(Date.now() - 3600000 * 5)
       },
       {
         threatCategory: 'RISKY_APP',
         riskLevel: 'CRITICAL',
-        details: 'Malicious Flashlight Utility requested SMS read (2FA interception) + Screen Overlay permission.',
-        metadata: { packageName: 'com.flashlight.pro.utility', dangerousPerms: 'READ_SMS, SYSTEM_ALERT_WINDOW' },
+        details: 'Permission audit found 1 critical risky app (SMS + Overlay).',
+        metadata: { category: 'Permission_Audit', count: '1', risk: 'SMS_Overlay_Combo' },
         reportedAt: new Date(Date.now() - 3600000 * 8)
       },
       {
         threatCategory: 'WEAK_WIFI',
         riskLevel: 'CRITICAL',
-        details: 'Unencrypted Open Public Wi-Fi access point detected: "Airport_Free_HighSpeed_Guest"',
-        metadata: { ssid: 'Airport_Free_HighSpeed_Guest', security: 'OPEN', risk: 'MitM_Traffic_Snoop' },
+        details: 'Weak or vulnerable Wi-Fi configuration detected (Open / Unencrypted).',
+        metadata: { security: 'OPEN', risk: 'Open_Unencrypted' },
         reportedAt: new Date(Date.now() - 3600000 * 14)
       },
       {
         threatCategory: 'PHISHING_URL',
         riskLevel: 'HIGH',
-        details: 'Typosquatting attack targeting Meezan Bank: http://meezanbank-auth-verify.top/login',
-        metadata: { brand: 'Meezan Bank', tld: 'top' },
+        details: 'Coarse URL threat indicator triggered (Typosquatting)',
+        metadata: { brand: 'Meezan Bank', tld: 'top', indicator: 'Typosquatting' },
         reportedAt: new Date(Date.now() - 3600000 * 22)
       },
       {
         threatCategory: 'WEAK_WIFI',
         riskLevel: 'MEDIUM',
-        details: 'Outdated WEP encryption protocol detected on office access point: "Legacy_Router_01"',
-        metadata: { ssid: 'Legacy_Router_01', security: 'WEP' },
+        details: 'Weak or vulnerable Wi-Fi configuration detected (WEP Deprecated).',
+        metadata: { security: 'WEP', risk: 'Deprecated_Cipher' },
         reportedAt: new Date(Date.now() - 3600000 * 30)
       },
       {
         threatCategory: 'MALICIOUS_SMS',
         riskLevel: 'HIGH',
-        details: 'FBR tax penalty smishing text containing suspicious short link.',
-        metadata: { keywords: 'fbr notice, penalty' },
+        details: 'Coarse SMS threat indicator triggered (Tax Penalty Lure + Shortener)',
+        metadata: { indicator: 'Urgency_Shortener' },
         reportedAt: new Date(Date.now() - 3600000 * 48)
       },
       {
         threatCategory: 'PHISHING_URL',
         riskLevel: 'CRITICAL',
-        details: 'Direct IP hostname credentials harvester: http://192.168.1.150/easypaisa/login.php',
-        metadata: { host: '192.168.1.150', brand: 'EasyPaisa' },
+        details: 'Coarse URL threat indicator triggered (Direct IP Hostname)',
+        metadata: { brand: 'EasyPaisa', protocol: 'http', indicator: 'Direct_IP_Hostname' },
         reportedAt: new Date(Date.now() - 3600000 * 60)
       }
     ];

@@ -167,7 +167,50 @@ class _WifiScreenState extends State<WifiScreen> {
                       provider.tlsWarning ?? 'TLS handshake anomaly detected on this network.',
                       AppColors.danger,
                     ),
+                  if (provider.pinCheckResult.unknownBssidDetected ||
+                      provider.pinCheckResult.weakerSecurityDetected)
+                    _buildAlertBanner(
+                      Icons.pin_drop_outlined,
+                      'Pinned Network Mismatch (Indication Only)',
+                      provider.pinCheckResult.warning ??
+                          'Possible Evil-Twin indication (not proof): BSSID or security differs from your pinned profile.',
+                      AppColors.danger,
+                    ),
+                  if (provider.downgradeResult.downgraded)
+                    _buildAlertBanner(
+                      Icons.trending_down,
+                      'Security Downgrade Detected',
+                      provider.downgradeResult.warning ??
+                          'Possible Evil-Twin / downgrade indication (not proof).',
+                      AppColors.danger,
+                    ),
+                  if (provider.dnsIntegrityResult.mismatchDetected)
+                    _buildAlertBanner(
+                      Icons.dns_outlined,
+                      'DNS Integrity Divergence',
+                      provider.dnsIntegrityResult.summary,
+                      AppColors.warning,
+                    ),
+                  if (provider.httpsCanaryFailed)
+                    _buildAlertBanner(
+                      Icons.verified_outlined,
+                      'HTTPS Canary Check Failed',
+                      provider.httpsCanaryWarning ?? 'Possible proxy modification detected.',
+                      AppColors.warning,
+                    ),
+                  if (provider.suspiciousSsids.isNotEmpty)
+                    _buildAlertBanner(
+                      Icons.phishing_outlined,
+                      'Suspicious Nearby SSID(s)',
+                      provider.suspiciousSsids.map((s) => s.reason).join(' '),
+                      AppColors.warning,
+                    ),
                   if (active != null && active.connected) ...[
+                    // ── Trust Score & TOFU Pinning Card ──
+                    _buildTrustAndPostureCard(provider, active),
+
+                    const SizedBox(height: 14),
+
                     // ── Active Connection Card ──
                     _buildActiveWifiCard(active),
 
@@ -254,22 +297,215 @@ class _WifiScreenState extends State<WifiScreen> {
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(color: AppColors.cardBorder),
                       ),
-                      child: const Center(
-                        child: Text(
-                          'No nearby access points discovered.',
-                          style: TextStyle(color: AppColors.textSecondary),
-                        ),
+                      child: Column(
+                        children: [
+                          Text(
+                            provider.locationPermissionDenied
+                                ? 'Nearby scan blocked: Location permission is off.'
+                                : (active != null && !active.isLocationEnabled)
+                                    ? 'Nearby scan unavailable: Android Location Services (GPS) is turned off.'
+                                    : 'No nearby access points discovered. Android 10+ throttles background/foreground Wi-Fi scans (max 4 scans per 2 minutes).',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                          ),
+                          const SizedBox(height: 10),
+                          OutlinedButton.icon(
+                            onPressed: provider.isScanning ? null : () => provider.scan(),
+                            icon: const Icon(Icons.refresh, size: 16),
+                            label: const Text('Retry Scan'),
+                          ),
+                        ],
                       ),
                     )
                   else
                     ...provider.nearbyNetworks.map(
                       (ap) => _buildNearbyApCard(ap),
                     ),
+
+                  if (provider.history.isNotEmpty) ...[
+                    const SizedBox(height: 22),
+                    const Text(
+                      'Local Scan History (Hashed IDs)',
+                      style: TextStyle(
+                        color: AppColors.textPrimary,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ...provider.history.take(8).map((h) => Container(
+                          margin: const EdgeInsets.only(bottom: 6),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: AppColors.cardBorder),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    h.ssidHashPrefix,
+                                    style: const TextStyle(
+                                      color: AppColors.textPrimary,
+                                      fontWeight: FontWeight.bold,
+                                      fontFamily: 'monospace',
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                  Text(
+                                    '${h.band} • ${h.securityType}',
+                                    style: const TextStyle(
+                                      color: AppColors.textSecondary,
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              Text(
+                                'Trust ${h.trustScore}/100',
+                                style: TextStyle(
+                                  color: h.trustScore >= 80
+                                      ? AppColors.safe
+                                      : (h.trustScore >= 50
+                                          ? AppColors.warning
+                                          : AppColors.danger),
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )),
+                  ],
                 ],
               ),
             ),
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildTrustAndPostureCard(WifiProvider provider, ActiveWifiNetwork active) {
+    final trust = provider.trustScoreResult;
+    final score = trust?.trustScore ?? (100 - active.riskScore);
+    final scoreColor = score >= 80
+        ? AppColors.safe
+        : (score >= 50 ? AppColors.warning : AppColors.danger);
+
+    final congestionText = active.channelCongestionCount >= 0
+        ? '${active.channelCongestionCount} AP(s) nearby'
+        : 'Not available on this device';
+    final wpsText = active.wpsKnown
+        ? (active.hasWps ? 'Enabled' : 'Disabled')
+        : 'Not available on this device';
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: scoreColor.withValues(alpha: 0.6)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Network Trust Score: $score / 100',
+                style: TextStyle(
+                  color: scoreColor,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 15,
+                ),
+              ),
+              Row(
+                children: [
+                  if (provider.pinCheckResult.isPinned) ...[
+                    if (provider.pinCheckResult.unknownBssidDetected)
+                      TextButton(
+                        onPressed: () => provider.addCurrentBssidToPinned(),
+                        child: const Text('Add Mesh BSSID', style: TextStyle(fontSize: 11)),
+                      ),
+                    TextButton.icon(
+                      onPressed: () => provider.unpinCurrentNetwork(),
+                      icon: const Icon(Icons.push_pin, size: 15),
+                      label: const Text('Pinned', style: TextStyle(fontSize: 11)),
+                    ),
+                  ] else
+                    OutlinedButton.icon(
+                      onPressed: () => provider.pinCurrentNetwork(),
+                      icon: const Icon(Icons.push_pin_outlined, size: 15),
+                      label: const Text('Mark as Mine', style: TextStyle(fontSize: 11)),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          if (trust != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              trust.advice,
+              style: const TextStyle(color: AppColors.textPrimary, fontSize: 12),
+            ),
+          ],
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              Chip(
+                label: Text('VPN: ${active.isVpnActive ? "Active" : "Off"}', style: const TextStyle(fontSize: 10)),
+                backgroundColor: AppColors.surfaceLight,
+              ),
+              Chip(
+                label: Text(
+                  'Private DNS: ${active.isPrivateDnsActive ? (active.privateDnsServer ?? "Active") : "Off"}',
+                  style: const TextStyle(fontSize: 10),
+                ),
+                backgroundColor: AppColors.surfaceLight,
+              ),
+              Chip(
+                label: Text('Hidden SSID: ${active.isHiddenSsid ? "Yes" : "No"}', style: const TextStyle(fontSize: 10)),
+                backgroundColor: AppColors.surfaceLight,
+              ),
+              Chip(
+                label: Text('Congestion: $congestionText', style: const TextStyle(fontSize: 10)),
+                backgroundColor: AppColors.surfaceLight,
+              ),
+              Chip(
+                label: Text('WPS: $wpsText', style: const TextStyle(fontSize: 10)),
+                backgroundColor: AppColors.surfaceLight,
+              ),
+            ],
+          ),
+          if (!active.isVpnActive || !active.isPrivateDnsActive) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                if (!active.isVpnActive)
+                  OutlinedButton.icon(
+                    onPressed: () => provider.openSystemSettings('vpn'),
+                    icon: const Icon(Icons.vpn_lock, size: 15),
+                    label: const Text('VPN Settings', style: TextStyle(fontSize: 11)),
+                  ),
+                if (!active.isPrivateDnsActive)
+                  OutlinedButton.icon(
+                    onPressed: () => provider.openSystemSettings('private_dns'),
+                    icon: const Icon(Icons.dns, size: 15),
+                    label: const Text('Private DNS Settings', style: TextStyle(fontSize: 11)),
+                  ),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -551,7 +787,7 @@ class _WifiScreenState extends State<WifiScreen> {
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(10),

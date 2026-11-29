@@ -1,4 +1,4 @@
-# SecureVault — Comprehensive Viva & Defense Q&A (20 Questions)
+# SecureVault — Comprehensive Viva & Defense Q&A (35 Questions)
 
 **Student:** Suleman | **Degree:** BS IT | **Institution:** Air University, Islamabad
 
@@ -63,3 +63,50 @@
 
 ### Q20: What are the main limitations of SecureVault?
 **Answer:** (1) Master password recovery is impossible by design if forgotten; (2) Biometric unlock is device-protected (`EncryptedSharedPreferences`) rather than `CryptoObject`-bound; (3) Android 10+ throttles background Wi-Fi scans, so unmatched networks are marked `"Unknown"`; (4) Google Sign-In requires configuring OAuth Client IDs and SHA-1 in Google Cloud Console.
+
+---
+
+### Q21: How does your layered phishing/smishing detector work?
+**Answer:** It runs three layers in order: (1) **Deterministic Rules** (OpenPhish blocklist, length-aware Levenshtein + token-boundary brand matching, Roman Urdu/Urdu/English smishing patterns); (2) **On-Device ML** (`MlClassifier` running exported `char_wb` 3–5 gram TF-IDF + Logistic Regression weights offline in pure Dart); and (3) **Optional Cloud Deep Scan** (`POST /api/v1/analyze` for redirect expansion, Safe Browsing, RDAP domain age, and optional LLM review).
+
+### Q22: Can an ML or LLM result ever override a deterministic rules match to mark a dangerous message safe?
+**Answer:** **No.** Both `MlClassifier.combineRulesAndMl` and `PhishingProvider.deepScanWithCloud` enforce a monotonic safety rule: ML or cloud/LLM output can raise or corroborate suspicion, but can **never** downgrade a rules-based `dangerous` verdict.
+
+### Q23: Why did you stop using a bare "Safe" verdict in the Phishing Detector?
+**Answer:** A detector can never prove a message is 100% safe—zero-day lures or unseen domains may exist. Replacing `"Safe"` with `"Low risk (no indicators found – not a guarantee)"` and `"Unknown (not enough information)"` communicates uncertainty honestly.
+
+### Q24: How does Deep Scan protect user privacy if the user opts in?
+**Answer:** Before calling `POST /api/v1/analyze`, `PhishingProvider.redactSensitiveDigits` strips CNICs (`[REDACTED_CNIC]`), 12–19 digit card/account numbers (`[REDACTED_NUMBER]`), Pakistani mobile numbers (`[REDACTED_PHONE]`), and 4–8 digit OTP/PIN codes (`[REDACTED_CODE]`) on-device, shows a consent preview dialog, and the backend never persists the analyzed text.
+
+### Q25: How do you prevent SSRF when expanding shortened URLs in `deepScanService.js`?
+**Answer:** `safeExpandRedirects` resolves DNS before every hop, blocks loopback (`127.0.0.0/8`, `::1`), link-local/IMDS (`169.254.169.254`), and RFC 1918 private IPs via `isPrivateOrReservedIp`, uses `redirect: 'manual'` so each redirect target is re-validated before fetching, and caps at 3 hops with a 3-second timeout.
+
+### Q26: What are the honest limitations of your on-device ML model (`docs/ML_EVALUATION.md`)?
+**Answer:** During training, the UCI SMS Spam Collection fetch returned HTTP 502, so the model was trained on our 160-row synthetic Pakistani/Roman Urdu/English dataset (`ml/data/synthetic_smishing_pk.csv`). While it achieved F1 `0.9895` on the synthetic split, real-world generalization requires a larger labeled corpus of live SMS messages.
+
+### Q27: Why did a static app allowlist fail for legitimate apps like ChatGPT or Microsoft Link to Windows?
+**Answer:** Any static allowlist is incomplete. Previously, any non-allowlisted app was scored solely by `declaredPermissions × 10`, pushing legitimate apps with camera/mic/notifications into CRITICAL. Now, `PermissionRiskScorer` separates neutral **Capabilities** from **Risk**, scores **granted** permissions higher than **requested-but-ungranted** ones, and reserves CRITICAL for real red-flag combinations (sideloaded + Accessibility/Overlay/Device Admin, or certificate mismatch).
+
+### Q28: How does the remote `TrustedApp` registry verify apps securely?
+**Answer:** The backend exposes a public read-only `GET /api/v1/trusted-apps` endpoint (ETag-cached) and admin-only CRUD. The app matches **both** `packageName` and signing-certificate `certSha256`; if a locally pinned app's certificate changes later, it raises a red alert ("app was re-signed").
+
+### Q29: What is the difference between granted and requested permissions in `PermissionAuditor.kt`?
+**Answer:** `PackageManager` returns all permissions declared in an app's manifest (`requestedPermissions`), even if the user denied them. `PermissionAuditor.kt` checks `PackageInfo.requestedPermissionsFlags` (`REQUESTED_PERMISSION_GRANTED`) and `AppOpsManager` for `SYSTEM_ALERT_WINDOW`, weighting ungranted permissions much lower.
+
+### Q30: Why are Wi-Fi findings labeled as "indications, not proof"?
+**Answer:** Legitimate enterprise/mesh networks use multiple BSSIDs for one SSID, CDNs return different IPs per POP, and Android 10+ throttles Wi-Fi scans (`max 4 scans / 2 min`). Framing alerts as indications prevents users from misinterpreting normal mesh handoffs or CDN routing as confirmed attacks.
+
+### Q31: How does your DNS integrity check avoid false positives on CDNs?
+**Answer:** `WifiSecurityAnalyzer.evaluateDnsIntegrity` compares system resolver IPv4s against Cloudflare DoH (`cloudflare-dns.com/dns-query`). It flags a mismatch only if the system returns a private/loopback IP for a public canary, or if there is zero IP overlap **and** zero `/16` subnet overlap.
+
+### Q32: What Wi-Fi checks did you explicitly exclude due to Android 10+ restrictions?
+**Answer:** (1) Reading `/proc/net/arp` for ARP spoofing (blocked on Android 10+ for normal apps); (2) `WifiManager.getConfiguredNetworks()` for auditing saved networks (returns empty for non-system apps); and (3) router port-scanning or default-password guessing (excluded by defensive-only policy).
+
+### Q33: How does your SMS scanner handle Android background restrictions?
+**Answer:** Currently `RECEIVE_SMS` is registered dynamically inside `MainActivity` while the Flutter engine is active, so it is **foreground scanning only** and clearly labeled as such in the UI and documentation.
+
+### Q34: How did you fix the legacy v1 vault migration data-loss bug?
+**Answer:** Previously, re-encrypting v1 items called `createEncrypted` (generating a new UUID), so `updateItem` matched no rows. Now `VaultProvider.migrateLegacyItems` preserves original `VaultItem.id`s, executes inside `VaultDatabase.replaceItemsInTransaction`, and aborts before switching the verifier if any item fails to decrypt.
+
+### Q35: How do Master Password Change and Encrypted Backup Export/Import work?
+**Answer:** `changeMasterPassword` verifies the current password, generates a fresh 16-byte Argon2id salt and new HKDF subkeys, re-encrypts all items atomically in SQLite, and updates the verifier. `VaultBackupService` exports/imports a portable `securevault-backup-v1` JSON envelope encrypted with an independent Argon2id + HKDF-SHA256 + AES-256-GCM key and a SHA-256 integrity check.

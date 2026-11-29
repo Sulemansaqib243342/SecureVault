@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:secure_vault/features/phishing/models/phishing_analysis_result.dart';
+import 'package:secure_vault/features/phishing/providers/phishing_provider.dart';
+import 'package:secure_vault/features/phishing/services/ml_classifier.dart';
 import 'package:secure_vault/features/phishing/services/phishing_blocklist_service.dart';
 import 'package:secure_vault/features/phishing/services/phishing_detector_service.dart';
 import 'package:secure_vault/features/wifi/models/wifi_network_info.dart';
@@ -41,14 +43,22 @@ void main() {
       expect(typo2.indicators.any((i) => i.title.contains('Brand Impersonation')), isTrue);
     });
 
-    test('Does NOT flag legitimate brand-owned domains (false positive check)', () {
+    test('Does NOT flag legitimate brand-owned or substring-coincidence domains (false positive check)', () {
       final gUser = service.analyze('https://lh3.googleusercontent.com/a/avatar');
-      expect(gUser.riskLevel, PhishingRiskLevel.safe);
+      expect(gUser.riskLevel, PhishingRiskLevel.lowRisk);
       expect(gUser.impersonatedBrand, isNull);
 
       final msOnline = service.analyze('https://login.microsoftonline.com/common/oauth2');
-      expect(msOnline.riskLevel, PhishingRiskLevel.safe);
+      expect(msOnline.riskLevel, PhishingRiskLevel.lowRisk);
       expect(msOnline.impersonatedBrand, isNull);
+
+      final bbc = service.analyze('https://www.bbc.com/news');
+      expect(bbc.riskLevel, PhishingRiskLevel.lowRisk);
+      expect(bbc.impersonatedBrand, isNull);
+
+      final pineapple = service.analyze('https://pineapple.com/recipes');
+      expect(pineapple.riskLevel, PhishingRiskLevel.lowRisk);
+      expect(pineapple.impersonatedBrand, isNull);
     });
 
     test('Flags URL shorteners and very long URLs', () {
@@ -82,17 +92,74 @@ void main() {
       final result = service.analyze(sms);
 
       expect(result.detectedKeywords.length, greaterThanOrEqualTo(2));
-      expect(result.detectedKeywords, contains('urgent'));
-      expect(result.detectedKeywords, contains('suspended'));
+      expect(result.detectedKeywords, contains('cnic'));
+      expect(result.detectedKeywords, contains('verify immediately'));
       expect(result.riskScore, greaterThanOrEqualTo(35));
     });
 
-    test('Validates authentic legitimate bank URL as Safe', () {
+    test('Validates authentic legitimate bank URL as Low Risk', () {
       final result = service.analyze('https://meezanbank.com/internet-banking');
 
-      expect(result.riskLevel, PhishingRiskLevel.safe);
+      expect(result.riskLevel, PhishingRiskLevel.lowRisk);
       expect(result.riskScore, lessThan(30));
       expect(result.impersonatedBrand, isNull);
+    });
+
+    test('Detects Roman Urdu OTP scam without URL as Suspicious or Dangerous', () {
+      final result = service.analyze(
+        'Apka JazzCash account block ho gaya hai, foran apna OTP 482910 aur CNIC share karein.',
+      );
+      expect(
+        result.riskLevel == PhishingRiskLevel.suspicious ||
+            result.riskLevel == PhishingRiskLevel.dangerous,
+        isTrue,
+      );
+    });
+
+    test('Detects no-link prize/BISP scam as Suspicious or Dangerous', () {
+      final result = service.analyze(
+        'Mubarak ho! Apka Benazir Income Support 25000 inaam nikal aaya hai, foran WhatsApp par rabta karein.',
+      );
+      expect(
+        result.riskLevel == PhishingRiskLevel.suspicious ||
+            result.riskLevel == PhishingRiskLevel.dangerous,
+        isTrue,
+      );
+    });
+
+    test('Classifies legitimate bank transaction alert as Low Risk', () {
+      final result = service.analyze(
+        'Dear customer, PKR 5,000 was debited from your Meezan Bank account ending 4321 at ATM.',
+      );
+      expect(result.riskLevel, PhishingRiskLevel.lowRisk);
+    });
+
+    test('Classifies short benign text with no URL or threat cues as Unknown', () {
+      final result = service.analyze('Ok see you at 5pm');
+      expect(result.riskLevel, PhishingRiskLevel.unknown);
+    });
+
+    test('MlClassifier loads exported model asset and scores phishing text higher than benign', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final ml = MlClassifier();
+      await ml.loadFromAsset();
+      final scam = ml.predict(
+        'Apka JazzCash account block ho gaya hai, foran OTP bhejen http://jazzcash-verify.xyz/login',
+        extractedUrls: ['http://jazzcash-verify.xyz/login'],
+      );
+      final benign = ml.predict('Hello, meeting is rescheduled to tomorrow morning.');
+      expect(scam.combinedProbability, greaterThan(benign.combinedProbability));
+    });
+
+    test('PhishingProvider.redactSensitiveDigits redacts CNIC, phone, and OTP before cloud scan', () {
+      const raw = 'Your OTP is 482910 for CNIC 61101-1234567-1 and phone 03001234567.';
+      final redacted = PhishingProvider.redactSensitiveDigits(raw);
+      expect(redacted, isNot(contains('482910')));
+      expect(redacted, isNot(contains('61101-1234567-1')));
+      expect(redacted, isNot(contains('03001234567')));
+      expect(redacted, contains('[REDACTED_CNIC]'));
+      expect(redacted, contains('[REDACTED_PHONE]'));
+      expect(redacted, contains('[REDACTED_CODE]'));
     });
   });
 

@@ -64,6 +64,54 @@ class SecurityScoreBreakdown {
     required this.urgentIssues,
   });
 
+  /// Initial 0-baseline before the user runs their first security audit.
+  factory SecurityScoreBreakdown.zero() => const SecurityScoreBreakdown(
+        totalScore: 0,
+        grade: SecurityGrade.f,
+        vaultScore: 0,
+        permissionsScore: 0,
+        wifiScore: 0,
+        phishingScore: 0,
+        hardeningScore: 0,
+        urgentIssues: [
+          SecurityIssue(
+            title: 'No Security Audit Run Yet',
+            description: 'Tap the refresh icon or Run Full Audit to scan your device, Wi-Fi, and vault.',
+            severity: IssueSeverity.medium,
+            actionRoute: '/permissions',
+            actionLabel: 'Audit Now',
+          ),
+        ],
+      );
+
+  Map<String, dynamic> toMap() => {
+        'totalScore': totalScore,
+        'gradeCode': grade.code,
+        'vaultScore': vaultScore,
+        'permissionsScore': permissionsScore,
+        'wifiScore': wifiScore,
+        'phishingScore': phishingScore,
+        'hardeningScore': hardeningScore,
+      };
+
+  factory SecurityScoreBreakdown.fromMap(Map<String, dynamic> m) {
+    final code = m['gradeCode']?.toString() ?? 'F';
+    final grade = SecurityGrade.values.firstWhere(
+      (g) => g.code == code,
+      orElse: () => SecurityGrade.f,
+    );
+    return SecurityScoreBreakdown(
+      totalScore: (m['totalScore'] as num?)?.toInt() ?? 0,
+      grade: grade,
+      vaultScore: (m['vaultScore'] as num?)?.toInt() ?? 0,
+      permissionsScore: (m['permissionsScore'] as num?)?.toInt() ?? 0,
+      wifiScore: (m['wifiScore'] as num?)?.toInt() ?? 0,
+      phishingScore: (m['phishingScore'] as num?)?.toInt() ?? 0,
+      hardeningScore: (m['hardeningScore'] as num?)?.toInt() ?? 0,
+      urgentIssues: const [],
+    );
+  }
+
   factory SecurityScoreBreakdown.calculate({
     required bool isMasterPasswordSet,
     required bool isBiometricEnabled,

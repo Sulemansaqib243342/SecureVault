@@ -1,39 +1,99 @@
 // ============================================
 // PermissionAuditorService — Bridge to Native Android Platform Channel
-// Loads documented risk weights from assets/config/permission_weights.json
-// and invokes Kotlin PackageManager auditor.
+// Loads risk weights, fetches & caches remote TrustedApp registry (ETag),
+// and scores native package facts via PermissionRiskScorer.
 // ============================================
 
 import 'dart:convert';
+import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import '../../../core/network/api_client.dart';
+import '../../../core/network/api_endpoints.dart';
 import '../models/app_permission_info.dart';
+import 'permission_risk_scorer.dart';
 
 class PermissionAuditorService {
   static const MethodChannel _channel =
       MethodChannel('com.securevault.app/permissions');
+  static const String _keyRegistryJson = 'sv_trusted_apps_cache';
+  static const String _keyRegistryEtag = 'sv_trusted_apps_etag';
 
-  Future<Map<String, dynamic>> _loadWeights() async {
+  final FlutterSecureStorage _storage = const FlutterSecureStorage();
+
+  Future<Map<String, dynamic>> loadWeights() async {
     try {
       final raw = await rootBundle.loadString('assets/config/permission_weights.json');
       return jsonDecode(raw) as Map<String, dynamic>;
     } catch (_) {
-      return const {
-        'perDangerousPermission': 10,
-        'smsAccess': 30,
-        'spywareCombo': 35,
-        'micOrCamera': 15,
-        'contactsInternet': 25,
-        'overlay': 30,
-        'systemAppMultiplier': 0.2,
-        'playStoreMultiplier': 0.4,
-      };
+      return PermissionRiskScorer.defaultWeights;
     }
   }
 
-  /// Fetches all installed apps and their audited permissions from Android PackageManager
-  Future<List<AppPermissionInfo>> getAuditedApps() async {
+  /// Fetches the remote TrustedApp registry with ETag caching, falling back to
+  /// cached storage or bundled fallback asset if offline.
+  Future<Map<String, TrustedAppRecord>> fetchTrustedRegistry() async {
+    String? cachedRaw = await _storage.read(key: _keyRegistryJson);
+    final cachedEtag = await _storage.read(key: _keyRegistryEtag);
+
     try {
-      final weights = await _loadWeights();
+      ApiClient.instance.initialize();
+      final res = await ApiClient.instance.client.get(
+        ApiEndpoints.trustedApps,
+        options: Options(
+          headers: {
+            if (cachedEtag != null && cachedEtag.isNotEmpty)
+              'If-None-Match': cachedEtag,
+          },
+          validateStatus: (s) => s == 200 || s == 304,
+        ),
+      );
+
+      if (res.statusCode == 200 && res.data is Map && res.data['data'] is List) {
+        final listJson = jsonEncode(res.data['data']);
+        cachedRaw = listJson;
+        await _storage.write(key: _keyRegistryJson, value: listJson);
+        final etag = res.headers.value('etag');
+        if (etag != null) {
+          await _storage.write(key: _keyRegistryEtag, value: etag);
+        }
+      }
+    } catch (_) {
+      // Offline or unconfigured backend: use cached/fallback registry
+    }
+
+    if (cachedRaw == null || cachedRaw.isEmpty) {
+      try {
+        cachedRaw = await rootBundle.loadString('assets/config/trusted_apps_fallback.json');
+      } catch (_) {
+        cachedRaw = '[]';
+      }
+    }
+
+    try {
+      final List<dynamic> list = jsonDecode(cachedRaw);
+      final map = <String, TrustedAppRecord>{};
+      for (final item in list) {
+        if (item is Map<String, dynamic>) {
+          final rec = TrustedAppRecord.fromMap(item);
+          if (rec.packageName.isNotEmpty) {
+            map[rec.packageName] = rec;
+          }
+        }
+      }
+      return map;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /// Fetches all installed apps and scores them using PermissionRiskScorer
+  Future<List<AppPermissionInfo>> getAuditedApps({
+    Map<String, String> userPinnedCerts = const {},
+  }) async {
+    try {
+      final weights = await loadWeights();
+      final registry = await fetchTrustedRegistry();
       final List<dynamic>? result = await _channel.invokeMethod<List<dynamic>>(
         'getInstalledAppsWithPermissions',
         {'weights': weights},
@@ -43,10 +103,20 @@ class PermissionAuditorService {
         return [];
       }
 
-      return result
+      final scored = result
           .whereType<Map<dynamic, dynamic>>()
-          .map((map) => AppPermissionInfo.fromMap(map))
+          .map(
+            (raw) => PermissionRiskScorer.scoreRawApp(
+              raw,
+              weights: weights,
+              registryByPkg: registry,
+              userPinnedCerts: userPinnedCerts,
+            ),
+          )
           .toList();
+
+      scored.sort((a, b) => b.riskScore.compareTo(a.riskScore));
+      return scored;
     } catch (_) {
       return [];
     }

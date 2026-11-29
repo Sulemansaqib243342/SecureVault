@@ -16,4 +16,7 @@ class ApiEndpoints {
   static const String logout = '/auth/logout';
   static const String sync = '/vault/sync';
   static const String threatReport = '/threats/report';
+  static const String trustedApps = '/trusted-apps';
+  static const String analyze = '/analyze';
+  static const String wifiCanary = '/wifi/canary';
 }

@@ -1,6 +1,7 @@
 package com.securevault.secure_vault
 
 import android.content.Context
+import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.NetworkCapabilities
@@ -8,7 +9,9 @@ import android.net.wifi.ScanResult
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.provider.Settings
 import java.net.InetAddress
+import kotlin.math.abs
 
 /**
  * WifiSecurityScanner — Native Android Wi-Fi Auditor & Defensive Threat Detector
@@ -104,20 +107,27 @@ class WifiSecurityScanner(private val context: Context) {
             NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL
         ) == true
 
-        // Find security type & WPS capability from real scan results if matching SSID/BSSID
-        var securityType = "Unknown (Scan Unavailable)"
+        // Find security type & WPS capability from real scan results if matching SSID/BSSID,
+        // or from WifiInfo.currentSecurityType on Android 13+ (API 33+) when scan is throttled.
+        var securityType = "Unknown (Not available on this device)"
         var isOpen = false
         var isWep = false
         var hasWps = false
+        var wpsKnown = false
+        var channelCongestionCount = -1
 
         try {
             val scanResults = wifiManager.scanResults ?: emptyList()
+            if (scanResults.isNotEmpty() && frequency > 0) {
+                channelCongestionCount = scanResults.count { abs(it.frequency - frequency) <= 20 }
+            }
             val matchedAp = scanResults.firstOrNull { it.BSSID == bssid }
                 ?: scanResults.firstOrNull { it.SSID == ssid }
 
             if (matchedAp != null) {
                 val caps = matchedAp.capabilities.uppercase()
                 hasWps = caps.contains("[WPS]")
+                wpsKnown = true
                 when {
                     caps.contains("SAE") || caps.contains("WPA3") -> {
                         securityType = "WPA3 (Personal)"
@@ -133,8 +143,53 @@ class WifiSecurityScanner(private val context: Context) {
                         isOpen = true
                     }
                 }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                when (wifiInfo.currentSecurityType) {
+                    WifiInfo.SECURITY_TYPE_OPEN -> {
+                        securityType = "Open (No Encryption)"
+                        isOpen = true
+                    }
+                    WifiInfo.SECURITY_TYPE_WEP -> {
+                        securityType = "WEP (Insecure)"
+                        isWep = true
+                    }
+                    WifiInfo.SECURITY_TYPE_PSK -> securityType = "WPA2/WPA-PSK"
+                    WifiInfo.SECURITY_TYPE_EAP -> securityType = "WPA2/WPA3-Enterprise (EAP)"
+                    WifiInfo.SECURITY_TYPE_SAE -> securityType = "WPA3 (Personal)"
+                    WifiInfo.SECURITY_TYPE_OWE -> securityType = "Enhanced Open (OWE)"
+                }
             }
         } catch (_: Exception) {}
+
+        // Privacy posture: VPN transport & Private DNS (DoT)
+        var isVpnActive = false
+        try {
+            @Suppress("DEPRECATION")
+            val allNets = connectivityManager?.allNetworks ?: emptyArray()
+            isVpnActive = allNets.any { net ->
+                connectivityManager?.getNetworkCapabilities(net)
+                    ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+            }
+        } catch (_: Exception) {}
+
+        var isPrivateDnsActive = false
+        var privateDnsServer: String? = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            isPrivateDnsActive = linkProperties?.isPrivateDnsActive == true
+            privateDnsServer = linkProperties?.privateDnsServerName
+        }
+
+        val isLocationEnabled = try {
+            val lm = context.applicationContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                lm?.isLocationEnabled == true
+            } else {
+                @Suppress("DEPRECATION")
+                Settings.Secure.getInt(context.contentResolver, Settings.Secure.LOCATION_MODE, 0) != 0
+            }
+        } catch (_: Exception) {
+            true
+        }
 
         // Compute Risk Score for active network (0-100)
         var riskScore = 0
@@ -187,7 +242,18 @@ class WifiSecurityScanner(private val context: Context) {
         result["rssi"] = rssi
         result["linkSpeed"] = linkSpeed
         result["frequency"] = frequency
-        result["band"] = if (frequency > 4900) "5 GHz" else "2.4 GHz"
+        result["band"] = when {
+            frequency >= 5925 -> "6 GHz"
+            frequency > 4900 -> "5 GHz"
+            else -> "2.4 GHz"
+        }
+        result["isHiddenSsid"] = wifiInfo.hiddenSSID
+        result["channelCongestionCount"] = channelCongestionCount
+        result["wpsKnown"] = wpsKnown
+        result["isVpnActive"] = isVpnActive
+        result["isPrivateDnsActive"] = isPrivateDnsActive
+        result["privateDnsServer"] = privateDnsServer
+        result["isLocationEnabled"] = isLocationEnabled
         result["gateway"] = gateway
         result["dnsServers"] = dnsServers
         result["securityType"] = securityType

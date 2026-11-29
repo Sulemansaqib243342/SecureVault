@@ -14,23 +14,26 @@ async function runTests() {
   const vaultRoutes = require('./src/routes/vaultRoutes');
   const threatRoutes = require('./src/routes/threatRoutes');
   const adminRoutes = require('./src/routes/adminRoutes');
+  const trustedAppRoutes = require('./src/routes/trustedAppRoutes');
 
   await connectDB();
 
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json());
   app.get('/api/v1/health', (req, res) => res.json({ success: true, status: 'ONLINE' }));
   app.use('/api/v1/auth', authRoutes);
   app.use('/api/v1/vault', vaultRoutes);
   app.use('/api/v1/threats', threatRoutes);
   app.use('/api/v1/admin', adminRoutes);
+  app.use('/api/v1/trusted-apps', trustedAppRoutes);
   app.use('*', (req, res) => res.status(404).json({ success: false, error: 'Not found' }));
   app.use(errorHandler);
 
   const server = app.listen(0);
   const testPort = server.address().port;
 
-  const request = (path, method = 'GET', body = null, token = null) => {
+  const request = (path, method = 'GET', body = null, token = null, extraHeaders = {}) => {
     return new Promise((resolve, reject) => {
       const dataString = body ? JSON.stringify(body) : '';
       const req = http.request(
@@ -43,6 +46,7 @@ async function runTests() {
             'Content-Type': 'application/json',
             ...(dataString ? { 'Content-Length': Buffer.byteLength(dataString) } : {}),
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            ...extraHeaders,
           },
         },
         (res) => {
@@ -145,6 +149,54 @@ async function runTests() {
       metadata: { injectedKey: 'evil' },
     });
     console.log('11. Threat report rejects unknown metadata -> 400:', badThreat.status === 400 ? '✅ PASS' : `❌ FAIL (${badThreat.status})`);
+
+    // 10. Admin JWT rejected on user vault routes
+    const jwt = require('jsonwebtoken');
+    const adminJwt = jwt.sign(
+      { role: 'admin', email: process.env.ADMIN_EMAIL },
+      process.env.JWT_ADMIN_SECRET,
+      { expiresIn: '1h', audience: 'securevault-admin' }
+    );
+    const adminOnUser = await request('/api/v1/vault/sync', 'POST', { lastSyncTimestamp: 0, changes: [] }, adminJwt);
+    console.log('12. Admin JWT rejected on /vault/sync -> 401:', adminOnUser.status === 401 ? '✅ PASS' : `❌ FAIL (${adminOnUser.status})`);
+
+    // 11. Rate limit keyed by real client IP behind X-Forwarded-For proxy
+    for (let i = 0; i < 5; i++) {
+      await request('/api/v1/admin/login', 'POST', { email: 'bad@example.com', password: 'wrong' }, null, { 'X-Forwarded-For': '203.0.113.10' });
+    }
+    const throttledSameIp = await request('/api/v1/admin/login', 'POST', { email: 'bad@example.com', password: 'wrong' }, null, { 'X-Forwarded-For': '203.0.113.10' });
+    const allowedOtherIp = await request('/api/v1/admin/login', 'POST', { email: 'bad@example.com', password: 'wrong' }, null, { 'X-Forwarded-For': '203.0.113.11' });
+    console.log(
+      '13. Proxy X-Forwarded-For rate limit per IP:',
+      throttledSameIp.status === 429 && allowedOtherIp.status === 401 ? '✅ PASS' : `❌ FAIL (${throttledSameIp.status}/${allowedOtherIp.status})`
+    );
+
+    // 12. TrustedApp Registry: Admin CRUD + Public Read
+    const unauthTrusted = await request('/api/v1/admin/trusted-apps', 'POST', {
+      packageName: 'com.test.trusted',
+      certSha256: ['a'.repeat(64)],
+      displayName: 'Test Trusted',
+      category: 'utility',
+    });
+    const adminUpsertTrusted = await request(
+      '/api/v1/admin/trusted-apps',
+      'POST',
+      {
+        packageName: 'com.test.trusted',
+        certSha256: ['a'.repeat(64)],
+        displayName: 'Test Trusted',
+        category: 'utility',
+      },
+      adminJwt
+    );
+    const publicTrusted = await request('/api/v1/trusted-apps', 'GET');
+    await request('/api/v1/admin/trusted-apps/com.test.trusted', 'DELETE', null, adminJwt);
+    console.log(
+      '14. TrustedApp Registry (401 unauth, 201 admin, 200 public):',
+      unauthTrusted.status === 401 && adminUpsertTrusted.status === 201 && publicTrusted.status === 200
+        ? '✅ PASS'
+        : `❌ FAIL (${unauthTrusted.status}/${adminUpsertTrusted.status}/${publicTrusted.status})`
+    );
 
     console.log('\n🎉 ALL BACKEND API & SECURITY ENDPOINTS VERIFIED!');
   } catch (err) {

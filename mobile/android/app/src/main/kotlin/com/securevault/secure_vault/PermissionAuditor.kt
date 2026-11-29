@@ -1,5 +1,8 @@
 package com.securevault.secure_vault
 
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.AppOpsManager
+import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -13,125 +16,48 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.Base64
+import android.view.accessibility.AccessibilityManager
 import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
 
 /**
- * PermissionAuditor — Native Android PackageManager auditor
+ * PermissionAuditor — Native Android PackageManager & OS Signal Extractor
  *
- * Scans all installed packages, extracts requested permissions,
- * and calculates a cybersecurity risk score based on dangerous permission
- * combinations (e.g. SMS + Contacts + Internet, Mic + Camera + Background Location).
+ * Extracts real granted vs. requested permissions, signing certificate SHA-256,
+ * install source, AppOps overlay/install-packages status, Accessibility,
+ * Notification Listener, Device Admin, launcher visibility, targetSdk, and install age.
+ * Risk scoring is performed in Dart (PermissionRiskScorer) with configurable weights
+ * and the remote TrustedApp registry (packageName + certSha256).
  */
 class PermissionAuditor(private val context: Context) {
 
-    // Dangerous permissions categorized for user-friendly UI & heuristic analysis
     private val dangerousPermissionMap = mapOf(
-        "android.permission.ACCESS_FINE_LOCATION" to "Precise Location",
-        "android.permission.ACCESS_COARSE_LOCATION" to "Approx Location",
-        "android.permission.ACCESS_BACKGROUND_LOCATION" to "Background Location",
-        "android.permission.CAMERA" to "Camera",
-        "android.permission.RECORD_AUDIO" to "Microphone",
-        "android.permission.READ_CONTACTS" to "Read Contacts",
-        "android.permission.WRITE_CONTACTS" to "Modify Contacts",
-        "android.permission.READ_SMS" to "Read SMS (OTPs)",
-        "android.permission.RECEIVE_SMS" to "Receive SMS",
-        "android.permission.SEND_SMS" to "Send SMS",
-        "android.permission.READ_CALL_LOG" to "Call Logs",
-        "android.permission.WRITE_CALL_LOG" to "Modify Call Logs",
-        "android.permission.READ_PHONE_STATE" to "Phone State (IMEI/IMSI)",
-        "android.permission.CALL_PHONE" to "Make Calls",
-        "android.permission.READ_EXTERNAL_STORAGE" to "Storage Access",
-        "android.permission.WRITE_EXTERNAL_STORAGE" to "Storage Write",
-        "android.permission.MANAGE_EXTERNAL_STORAGE" to "All Files Access",
-        "android.permission.READ_MEDIA_IMAGES" to "Photo Library",
-        "android.permission.READ_MEDIA_VIDEO" to "Video Library",
-        "android.permission.READ_MEDIA_AUDIO" to "Audio Library",
-        "android.permission.BODY_SENSORS" to "Body Sensors",
-        "android.permission.SYSTEM_ALERT_WINDOW" to "Draw Over Other Apps",
-        "android.permission.REQUEST_INSTALL_PACKAGES" to "Install Unknown Apps"
+        "android.permission.ACCESS_FINE_LOCATION" to "Can access precise location",
+        "android.permission.ACCESS_COARSE_LOCATION" to "Can access approximate location",
+        "android.permission.ACCESS_BACKGROUND_LOCATION" to "Can access background location",
+        "android.permission.CAMERA" to "Can use camera",
+        "android.permission.RECORD_AUDIO" to "Can use microphone",
+        "android.permission.READ_CONTACTS" to "Can read contacts",
+        "android.permission.WRITE_CONTACTS" to "Can modify contacts",
+        "android.permission.READ_SMS" to "Can read SMS",
+        "android.permission.RECEIVE_SMS" to "Can receive SMS",
+        "android.permission.SEND_SMS" to "Can send SMS",
+        "android.permission.READ_CALL_LOG" to "Can read call logs",
+        "android.permission.WRITE_CALL_LOG" to "Can modify call logs",
+        "android.permission.READ_PHONE_STATE" to "Can read phone state",
+        "android.permission.CALL_PHONE" to "Can place calls",
+        "android.permission.READ_EXTERNAL_STORAGE" to "Can read storage",
+        "android.permission.WRITE_EXTERNAL_STORAGE" to "Can write storage",
+        "android.permission.MANAGE_EXTERNAL_STORAGE" to "Can access all files",
+        "android.permission.READ_MEDIA_IMAGES" to "Can read photos",
+        "android.permission.READ_MEDIA_VIDEO" to "Can read videos",
+        "android.permission.READ_MEDIA_AUDIO" to "Can read audio files",
+        "android.permission.BODY_SENSORS" to "Can read body sensors",
+        "android.permission.SYSTEM_ALERT_WINDOW" to "Can draw over other apps",
+        "android.permission.REQUEST_INSTALL_PACKAGES" to "Can install packages"
     )
 
-    // Known Authentic Pakistani Banking & FinTech Applications
-    private val trustedBankingApps = setOf(
-        "com.techlogix.mobilinkcustomer", // JazzCash
-        "pk.com.telenor.phoenix",         // Easypaisa
-        "com.meezanbank.mbp",             // Meezan Bank
-        "com.hbl.mobilebanking",          // HBL Mobile
-        "com.konnect.hbl",                // HBL Konnect
-        "com.bankalfalah.alfa",           // Alfa (Bank Alfalah)
-        "com.nayapay.live",               // NayaPay
-        "pk.com.sadapay",                 // SadaPay
-        "com.scb.scmobile.pk",            // Standard Chartered PK
-        "com.mcb.mb",                     // MCB Live
-        "com.ubl.digital",                // UBL Digital
-        "com.faysalbank.digibank",        // Faysal Digibank
-        "com.alhabib.mobile",             // Bank AL Habib
-        "com.askari.mobilebanking",       // Askari Mobile
-        "pk.com.abl",                     // Allied Bank (myABL)
-        "com.bop.mobile",                 // Bank of Punjab
-        "com.jsbl",                       // JS Bank
-        "com.upaisa.android",             // UPaisa
-        "com.zindigi",                    // Zindigi
-        "com.habibmetro.mobile",          // Habib Metro
-        "com.soneribank.digital"          // Soneri Bank
-    )
-
-    // Known Authentic Ride-Hailing, Delivery, and Mobility Applications
-    // (Requires Location, Phone for driver calling, and Screen Overlay for ride status)
-    private val trustedMobilityApps = setOf(
-        "com.indriver.android",
-        "sinet.startup.inDriver",
-        "com.bykea.pk",
-        "com.careem.acma",
-        "com.ubercab",
-        "com.ubercab.driver",
-        "com.yango",
-        "com.global.foodpanda.android",
-        "com.daraz.android",
-        "com.cheetay",
-        "com.google.android.apps.maps",
-        "com.waze"
-    )
-
-    // Known Authentic Secure Messaging & Communication Applications
-    private val trustedCommunicationApps = setOf(
-        "com.whatsapp",
-        "com.whatsapp.w4b",
-        "org.telegram.messenger",
-        "org.thoughtcrime.securesms",     // Signal
-        "com.google.android.apps.messaging",
-        "com.google.android.talk",
-        "com.microsoft.teams",
-        "com.skype.raider",
-        "com.discord",
-        "com.viber.voip",
-        "com.facebook.katana",
-        "com.facebook.orca",
-        "com.instagram.android",
-        "com.snapchat.android",
-        "com.zhiliaoapp.musically"
-    )
-
-    // Known Authentic System & Productivity Apps
-    private val trustedUtilityApps = setOf(
-        "com.android.chrome",
-        "org.mozilla.firefox",
-        "com.google.android.gm",
-        "com.microsoft.office.outlook",
-        "com.google.android.apps.maps",
-        "com.google.android.youtube"
-    )
-
-    fun getInstalledApps(weights: Map<String, Any?>? = null): List<Map<String, Any?>> {
-        val wPerPerm = (weights?.get("perDangerousPermission") as? Number)?.toInt() ?: 10
-        val wSms = (weights?.get("smsAccess") as? Number)?.toInt() ?: 30
-        val wSpyware = (weights?.get("spywareCombo") as? Number)?.toInt() ?: 35
-        val wMicCam = (weights?.get("micOrCamera") as? Number)?.toInt() ?: 15
-        val wContactsNet = (weights?.get("contactsInternet") as? Number)?.toInt() ?: 25
-        val wOverlay = (weights?.get("overlay") as? Number)?.toInt() ?: 30
-        val wSysMult = (weights?.get("systemAppMultiplier") as? Number)?.toDouble() ?: 0.2
-        val wPlayMult = (weights?.get("playStoreMultiplier") as? Number)?.toDouble() ?: 0.4
-
+    fun getInstalledApps(@Suppress("UNUSED_PARAMETER") weights: Map<String, Any?>? = null): List<Map<String, Any?>> {
         val pm = context.packageManager
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             PackageManager.GET_PERMISSIONS or PackageManager.GET_SIGNING_CERTIFICATES
@@ -146,10 +72,14 @@ class PermissionAuditor(private val context: Context) {
             emptyList()
         }
 
+        val enabledAccessibilityPkgs = getEnabledAccessibilityPackages()
+        val enabledNotifListeners = getEnabledNotificationListeners()
+        val activeAdminPkgs = getActiveDeviceAdminPackages()
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
+
         val resultList = mutableListOf<Map<String, Any?>>()
 
         for (pkg in installedPackages) {
-            // Ignore SecureVault itself from the auditor list
             if (pkg.packageName == context.packageName) continue
 
             val appInfo = pkg.applicationInfo ?: continue
@@ -163,72 +93,31 @@ class PermissionAuditor(private val context: Context) {
 
             val versionName = pkg.versionName ?: "1.0"
             val requested = pkg.requestedPermissions ?: emptyArray()
+            val reqFlags = pkg.requestedPermissionsFlags ?: IntArray(0)
 
-            val dangerousList = mutableListOf<String>()
-            val permissionNames = mutableListOf<String>()
-            var hasSms = false
-            var hasContacts = false
-            var hasMic = false
-            var hasCamera = false
-            var hasLocation = false
-            var hasStorage = false
-            var hasInternet = false
-            var hasOverlay = false
+            val capabilityLabels = mutableListOf<String>()
+            val grantedPerms = mutableListOf<String>()
+            val requestedOnlyPerms = mutableListOf<String>()
 
-            for (perm in requested) {
-                if (perm == "android.permission.INTERNET") {
-                    hasInternet = true
-                }
-                val friendlyName = dangerousPermissionMap[perm]
-                if (friendlyName != null) {
-                    dangerousList.add(perm)
-                    permissionNames.add(friendlyName)
-
-                    if (perm.contains("SMS")) hasSms = true
-                    if (perm.contains("CONTACTS")) hasContacts = true
-                    if (perm.contains("RECORD_AUDIO")) hasMic = true
-                    if (perm.contains("CAMERA")) hasCamera = true
-                    if (perm.contains("LOCATION")) hasLocation = true
-                    if (perm.contains("STORAGE") || perm.contains("MEDIA")) hasStorage = true
-                    if (perm.contains("SYSTEM_ALERT_WINDOW")) hasOverlay = true
+            for (i in requested.indices) {
+                val perm = requested[i]
+                val isGranted = i < reqFlags.size && (reqFlags[i] and PackageInfo.REQUESTED_PERMISSION_GRANTED) != 0
+                val label = dangerousPermissionMap[perm]
+                if (label != null) {
+                    if (!capabilityLabels.contains(label)) {
+                        capabilityLabels.add(label)
+                    }
+                    if (isGranted) {
+                        grantedPerms.add(perm)
+                    } else {
+                        requestedOnlyPerms.add(perm)
+                    }
                 }
             }
 
-            // Calculate cybersecurity risk score (0 - 100) using configured weights
-            var score = dangerousList.size * wPerPerm
-            val riskReasons = mutableListOf<String>()
+            val overlayGranted = checkAppOpGranted(appOps, "android:system_alert_window", appInfo.uid, pkg.packageName)
+            val installPackagesGranted = checkAppOpGranted(appOps, "android:request_install_packages", appInfo.uid, pkg.packageName)
 
-            // Heuristic Rule 1: SMS access (can read 2FA OTP codes)
-            if (hasSms && !isSystemApp) {
-                score += wSms
-                riskReasons.add("Can intercept SMS and two-factor authentication (2FA) OTP codes.")
-            }
-
-            // Heuristic Rule 2: Spyware combo (Mic + Camera + Location)
-            if (hasMic && hasCamera && hasLocation && !isSystemApp) {
-                score += wSpyware
-                riskReasons.add("Requests Microphone, Camera, and Location simultaneously (surveillance pattern).")
-            } else if (hasMic && !isSystemApp) {
-                score += wMicCam
-                riskReasons.add("Can record audio via microphone.")
-            } else if (hasCamera && !isSystemApp) {
-                score += wMicCam
-                riskReasons.add("Can capture photos and video.")
-            }
-
-            // Heuristic Rule 3: Data exfiltration combo (Contacts + Internet)
-            if (hasContacts && hasInternet && !isSystemApp) {
-                score += wContactsNet
-                riskReasons.add("Can read contact address book and transmit over the Internet.")
-            }
-
-            // Heuristic Rule 4: Screen overlay (Clickjacking / phishing overlay danger)
-            if (hasOverlay && !isSystemApp) {
-                score += wOverlay
-                riskReasons.add("Can draw over other applications (potential clickjacking or fake login screens).")
-            }
-
-            // Installer source verification (Google Play Store) & signing cert presence
             val installer = try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     pm.getInstallSourceInfo(pkg.packageName).installingPackageName
@@ -237,56 +126,13 @@ class PermissionAuditor(private val context: Context) {
                     pm.getInstallerPackageName(pkg.packageName)
                 }
             } catch (_: Exception) { null }
-            val isPlayStore = installer == "com.android.vending"
-            val hasSigningCert = hasValidSigningCertificate(pkg)
 
-            // Exact package-name allowlist ONLY (no substring matching on app names)
-            // Must also be installed from Play Store or be a system app with a valid signing cert.
-            val isBanking = trustedBankingApps.contains(pkg.packageName) && (isPlayStore || isSystemApp) && hasSigningCert
-            val isMobility = trustedMobilityApps.contains(pkg.packageName) && (isPlayStore || isSystemApp) && hasSigningCert
-            val isCommunication = trustedCommunicationApps.contains(pkg.packageName) && (isPlayStore || isSystemApp) && hasSigningCert
-            val isUtility = trustedUtilityApps.contains(pkg.packageName) && (isPlayStore || isSystemApp) && hasSigningCert
-
-            val isVerifiedApp = isBanking || isMobility || isCommunication || isUtility
-
-            if (isBanking) {
-                score = 8
-                riskReasons.clear()
-                riskReasons.add("Verified Financial App (Play Store + Exact Package): SMS/device binding are required for banking compliance.")
-            } else if (isMobility) {
-                score = 10
-                riskReasons.clear()
-                riskReasons.add("Verified Mobility App (Play Store + Exact Package): Location and overlay are essential ride features.")
-            } else if (isCommunication) {
-                score = 10
-                riskReasons.clear()
-                riskReasons.add("Verified Communication App (Play Store + Exact Package): Camera, mic, and contacts are required for messaging.")
-            } else if (isUtility) {
-                score = 8
-                riskReasons.clear()
-                riskReasons.add("Verified System/Productivity App (Play Store + Exact Package).")
-            } else if (isSystemApp) {
-                score = (score * wSysMult).toInt()
-            } else if (isPlayStore) {
-                score = (score * wPlayMult).toInt()
-            }
-
-            score = score.coerceIn(0, 100)
-
-            val riskLevel = when {
-                isVerifiedApp -> "LOW"
-                score >= 70 -> "CRITICAL"
-                score >= 45 -> "HIGH"
-                score >= 20 -> "MEDIUM"
-                else -> "LOW"
-            }
+            val certSha256 = getSigningCertSha256(pkg)
+            val hasLauncherActivity = pm.getLaunchIntentForPackage(pkg.packageName) != null
 
             val iconBase64 = try {
-                val drawable = pm.getApplicationIcon(appInfo)
-                drawableToBase64(drawable)
-            } catch (e: Exception) {
-                ""
-            }
+                drawableToBase64(pm.getApplicationIcon(appInfo))
+            } catch (_: Exception) { "" }
 
             resultList.add(
                 mapOf(
@@ -294,34 +140,91 @@ class PermissionAuditor(private val context: Context) {
                     "packageName" to pkg.packageName,
                     "versionName" to versionName,
                     "isSystemApp" to isSystemApp,
-                    "isVerifiedApp" to isVerifiedApp,
-                    "riskScore" to score,
-                    "riskLevel" to riskLevel,
-                    "dangerousPermissions" to permissionNames,
-                    "rawPermissions" to dangerousList,
-                    "riskReasons" to riskReasons,
+                    "installerPackage" to (installer ?: ""),
+                    "certSha256" to certSha256,
+                    "capabilities" to capabilityLabels,
+                    "grantedPermissions" to grantedPerms,
+                    "requestedOnlyPermissions" to requestedOnlyPerms,
+                    "overlayGranted" to overlayGranted,
+                    "installPackagesGranted" to installPackagesGranted,
+                    "accessibilityEnabled" to enabledAccessibilityPkgs.contains(pkg.packageName),
+                    "notificationListenerEnabled" to enabledNotifListeners.contains(pkg.packageName),
+                    "deviceAdminEnabled" to activeAdminPkgs.contains(pkg.packageName),
+                    "hasLauncherActivity" to hasLauncherActivity,
+                    "targetSdkVersion" to appInfo.targetSdkVersion,
+                    "firstInstallTimeMs" to pkg.firstInstallTime,
                     "iconBase64" to iconBase64
                 )
             )
         }
 
-        // Sort by risk score descending (highest risk first)
-        return resultList.sortedByDescending { (it["riskScore"] as? Int) ?: 0 }
+        return resultList
     }
 
-    private fun hasValidSigningCertificate(pkg: PackageInfo): Boolean {
+    private fun checkAppOpGranted(appOps: AppOpsManager?, opStr: String, uid: Int, pkgName: String): Boolean {
+        if (appOps == null) return false
         return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val info = pkg.signingInfo ?: return false
-                val signers = if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
-                signers != null && signers.isNotEmpty()
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                appOps.unsafeCheckOpNoThrow(opStr, uid, pkgName)
             } else {
                 @Suppress("DEPRECATION")
-                val sigs = pkg.signatures
-                sigs != null && sigs.isNotEmpty()
+                appOps.checkOpNoThrow(opStr, uid, pkgName)
             }
+            mode == AppOpsManager.MODE_ALLOWED
         } catch (_: Exception) {
             false
+        }
+    }
+
+    private fun getEnabledAccessibilityPackages(): Set<String> {
+        return try {
+            val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+                ?: return emptySet()
+            am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                .mapNotNull { it.resolveInfo?.serviceInfo?.packageName }
+                .toSet()
+        } catch (_: Exception) {
+            emptySet()
+        }
+    }
+
+    private fun getEnabledNotificationListeners(): Set<String> {
+        return try {
+            val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
+                ?: return emptySet()
+            flat.split(":")
+                .mapNotNull { it.substringBefore("/", "").takeIf { pkg -> pkg.isNotEmpty() } }
+                .toSet()
+        } catch (_: Exception) {
+            emptySet()
+        }
+    }
+
+    private fun getActiveDeviceAdminPackages(): Set<String> {
+        return try {
+            val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+                ?: return emptySet()
+            dpm.activeAdmins?.map { it.packageName }?.toSet() ?: emptySet()
+        } catch (_: Exception) {
+            emptySet()
+        }
+    }
+
+    private fun getSigningCertSha256(pkg: PackageInfo): String {
+        return try {
+            val sigBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = pkg.signingInfo ?: return ""
+                val signers = if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
+                signers?.firstOrNull()?.toByteArray()
+            } else {
+                @Suppress("DEPRECATION")
+                pkg.signatures?.firstOrNull()?.toByteArray()
+            }
+            if (sigBytes == null) return ""
+            val digest = MessageDigest.getInstance("SHA-256").digest(sigBytes)
+            digest.joinToString("") { "%02x".format(it) }
+        } catch (_: Exception) {
+            ""
         }
     }
 
@@ -333,7 +236,7 @@ class PermissionAuditor(private val context: Context) {
             }
             context.startActivity(intent)
             true
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             false
         }
     }
@@ -354,7 +257,6 @@ class PermissionAuditor(private val context: Context) {
         val scaled = Bitmap.createScaledBitmap(bitmap, 64, 64, true)
         val stream = ByteArrayOutputStream()
         scaled.compress(Bitmap.CompressFormat.PNG, 85, stream)
-        val byteArray = stream.toByteArray()
-        return Base64.encodeToString(byteArray, Base64.NO_WRAP)
+        return Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
     }
 }

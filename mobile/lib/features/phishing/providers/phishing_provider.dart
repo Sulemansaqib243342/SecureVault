@@ -1,37 +1,54 @@
 // ============================================
 // PhishingProvider — State management for Phishing & SMS Detector
-// Orchestrates heuristic analysis, OpenPhish local blocklist, opt-in
-// on-device SMS scanning, and privacy-preserving coarse telemetry.
+// Orchestrates layered detection: heuristic rules -> on-device ML ->
+// optional cloud Deep Scan, plus opt-in SMS scanning & coarse telemetry.
 // ============================================
 
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:permission_handler/permission_handler.dart';
+import '../../../core/network/api_client.dart';
+import '../../../core/network/api_endpoints.dart';
 import '../../../core/network/threat_reporter_service.dart';
 import '../models/phishing_analysis_result.dart';
+import '../services/ml_classifier.dart';
 import '../services/phishing_blocklist_service.dart';
 import '../services/phishing_detector_service.dart';
 
 class PhishingProvider extends ChangeNotifier {
   final PhishingDetectorService _service;
+  final MlClassifier _mlClassifier;
   final ThreatReporterService _telemetryReporter;
   final PhishingBlocklistService _blocklist;
+  final FlutterSecureStorage _storage;
 
   static const EventChannel _smsChannel = EventChannel('com.securevault.app/sms_events');
+  static const String _consentKey = 'deep_scan_consent_granted';
 
   PhishingProvider({
     PhishingDetectorService? service,
+    MlClassifier? mlClassifier,
     ThreatReporterService? telemetryReporter,
     PhishingBlocklistService? blocklist,
+    FlutterSecureStorage? storage,
   })  : _service = service ?? PhishingDetectorService(),
+        _mlClassifier = mlClassifier ?? MlClassifier(),
         _telemetryReporter = telemetryReporter ?? ThreatReporterService(),
-        _blocklist = blocklist ?? PhishingBlocklistService.instance {
-    _blocklist.ensureLoaded().then((_) => notifyListeners());
+        _blocklist = blocklist ?? PhishingBlocklistService.instance,
+        _storage = storage ?? const FlutterSecureStorage() {
+    Future.wait([
+      _blocklist.ensureLoaded(),
+      _service.loadPatterns(),
+      _mlClassifier.loadFromAsset(),
+    ]).then((_) => notifyListeners());
   }
 
   PhishingAnalysisResult? _result;
   bool _isAnalyzing = false;
+  bool _isDeepScanning = false;
+  String? _deepScanError;
   String _inputText = '';
   bool _smsScanEnabled = false;
   int _recentDangerousCount = 0;
@@ -40,6 +57,8 @@ class PhishingProvider extends ChangeNotifier {
 
   PhishingAnalysisResult? get result => _result;
   bool get isAnalyzing => _isAnalyzing;
+  bool get isDeepScanning => _isDeepScanning;
+  String? get deepScanError => _deepScanError;
   String get inputText => _inputText;
   bool get smsScanEnabled => _smsScanEnabled;
   bool get isBlocklistLoaded => _blocklist.isLoaded;
@@ -49,6 +68,8 @@ class PhishingProvider extends ChangeNotifier {
   static const Map<String, String> demoCases = {
     'JazzCash Smishing SMS':
         'URGENT: Your JazzCash account has been suspended due to pending CNIC biometric verification. Verify immediately at http://jazzcash-biometric-verify.xyz/login to prevent account deactivation.',
+    'Roman Urdu OTP Scam':
+        'Apka JazzCash account block hone wala hai, foran apna OTP 482910 aur CNIC bhejen ya http://jazzcash-help-pk.xyz/verify kholen.',
     'Meezan Bank Phishing Link':
         'http://meezan-bank-secure-portal.top/login.php?redirect=user_auth',
     'IP-based Phishing Portal':
@@ -62,6 +83,41 @@ class PhishingProvider extends ChangeNotifier {
   void setInputText(String text) {
     _inputText = text;
     notifyListeners();
+  }
+
+  /// Redacts sensitive digit sequences (CNIC, card/account numbers, phone numbers,
+  /// and OTP/PIN codes) before optional cloud Deep Scan transmission.
+  /// WHY: Even when the user consents to cloud analysis, raw personal identifiers
+  /// and one-time codes must never leave the device.
+  static String redactSensitiveDigits(String text) {
+    var redacted = text;
+    // Pakistani CNIC: 12345-1234567-1 or 13 consecutive digits
+    redacted = redacted.replaceAll(RegExp(r'\b\d{5}-?\d{7}-?\d\b'), '[REDACTED_CNIC]');
+    // Long card / bank account numbers (12-19 digits)
+    redacted = redacted.replaceAll(RegExp(r'\b\d{12,19}\b'), '[REDACTED_NUMBER]');
+    // Pakistani mobile numbers (+923xx, 923xx, 03xx)
+    redacted = redacted.replaceAll(
+      RegExp(r'(?:\+?92|0)3\d{2}[-\s]?\d{7}\b'),
+      '[REDACTED_PHONE]',
+    );
+    // Remaining 4-8 digit codes (OTP / PIN)
+    redacted = redacted.replaceAll(RegExp(r'\b\d{4,8}\b'), '[REDACTED_CODE]');
+    return redacted;
+  }
+
+  Future<bool> hasDeepScanConsent() async {
+    try {
+      final value = await _storage.read(key: _consentKey);
+      return value == 'true';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> setDeepScanConsent(bool granted) async {
+    try {
+      await _storage.write(key: _consentKey, value: granted ? 'true' : 'false');
+    } catch (_) {}
   }
 
   /// Enables or disables optional on-device incoming SMS scanning (RECEIVE_SMS).
@@ -94,13 +150,23 @@ class PhishingProvider extends ChangeNotifier {
   Future<void> analyze(String text) async {
     _inputText = text;
     _isAnalyzing = true;
+    _deepScanError = null;
     notifyListeners();
 
-    await _blocklist.ensureLoaded();
-    await Future.delayed(const Duration(milliseconds: 250));
+    await Future.wait([
+      _blocklist.ensureLoaded(),
+      _service.loadPatterns(),
+      _mlClassifier.loadFromAsset(),
+    ]);
+    await Future.delayed(const Duration(milliseconds: 200));
 
     try {
-      _result = _service.analyze(text);
+      final rulesResult = _service.analyze(text);
+      final mlPred = _mlClassifier.predict(
+        text,
+        extractedUrls: rulesResult.extractedUrls,
+      );
+      _result = MlClassifier.combineRulesAndMl(rulesResult, mlPred);
       _totalScansCount++;
 
       // WHY: Send ONLY coarse, non-identifying indicators when user opted in.
@@ -144,6 +210,97 @@ class PhishingProvider extends ChangeNotifier {
     }
   }
 
+  /// Sends a digit-redacted message + URLs to `POST /api/v1/analyze` for
+  /// redirect expansion, Safe Browsing, RDAP domain age, and optional LLM review.
+  Future<void> deepScanWithCloud() async {
+    final current = _result;
+    if (current == null || _inputText.trim().isEmpty) return;
+
+    _isDeepScanning = true;
+    _deepScanError = null;
+    notifyListeners();
+
+    try {
+      final redactedText = redactSensitiveDigits(_inputText);
+      final resp = await ApiClient.instance.client.post(
+        ApiEndpoints.analyze,
+        data: {
+          'text': redactedText,
+          'urls': current.extractedUrls,
+        },
+      );
+
+      final data = resp.data is Map<String, dynamic>
+          ? resp.data as Map<String, dynamic>
+          : <String, dynamic>{};
+      final payload = data['data'] is Map<String, dynamic>
+          ? data['data'] as Map<String, dynamic>
+          : data;
+
+      final cloudVerdict = payload['verdict']?.toString();
+      final cloudScore = (payload['riskScore'] is num)
+          ? (payload['riskScore'] as num).toInt()
+          : current.riskScore;
+      final cloudReasons = (payload['reasons'] is List)
+          ? (payload['reasons'] as List).map((e) => e.toString()).toList()
+          : <String>[];
+
+      final newIndicators = List<ThreatIndicator>.from(current.indicators);
+      for (final r in cloudReasons) {
+        newIndicators.add(
+          ThreatIndicator(
+            title: 'Cloud Deep Scan Signal',
+            description: r,
+            severity: cloudVerdict == 'dangerous'
+                ? IndicatorSeverity.high
+                : IndicatorSeverity.medium,
+            isTriggered: true,
+            source: 'cloud',
+          ),
+        );
+      }
+
+      // WHY: Cloud/LLM output must never downgrade a deterministic rules-based
+      // dangerous verdict (protects against prompt-injection or API misses).
+      var mergedLevel = current.riskLevel;
+      if (cloudVerdict == 'dangerous') {
+        mergedLevel = PhishingRiskLevel.dangerous;
+      } else if (cloudVerdict == 'suspicious' &&
+          current.riskLevel != PhishingRiskLevel.dangerous) {
+        mergedLevel = PhishingRiskLevel.suspicious;
+      }
+
+      final mergedScore = cloudScore > current.riskScore
+          ? cloudScore.clamp(0, 100)
+          : current.riskScore;
+
+      final mergedWhy = <String>{
+        ...current.whyReasons,
+        ...cloudReasons,
+      }.toList();
+
+      _result = PhishingAnalysisResult(
+        input: current.input,
+        isUrl: current.isUrl,
+        extractedUrls: current.extractedUrls,
+        riskScore: mergedScore,
+        confidence: (current.confidence + 0.1).clamp(0.0, 0.99),
+        riskLevel: mergedLevel,
+        indicators: newIndicators,
+        detectedKeywords: current.detectedKeywords,
+        whyReasons: mergedWhy,
+        impersonatedBrand: current.impersonatedBrand,
+        mlProbability: current.mlProbability,
+        recommendations: current.recommendations,
+      );
+    } catch (e) {
+      _deepScanError = 'Cloud Deep Scan unavailable: ${e.toString()}';
+    } finally {
+      _isDeepScanning = false;
+      notifyListeners();
+    }
+  }
+
   void loadSample(String text) {
     _inputText = text;
     analyze(text);
@@ -153,6 +310,8 @@ class PhishingProvider extends ChangeNotifier {
     _inputText = '';
     _result = null;
     _isAnalyzing = false;
+    _isDeepScanning = false;
+    _deepScanError = null;
     notifyListeners();
   }
 

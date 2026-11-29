@@ -1,0 +1,37 @@
+{
+  "otp_pin_cnic_solicitation": [
+    "otp", "pin", "mpin", "cvv", "cnic", "password", "verification code",
+    "code bhejein", "otp bhejein", "otp batayein", "pin batayein",
+    "apna cnic", "cnic number", "tasdeeqi code", "تصدیقی کوڈ", "پن کوڈ", "شناختی کارڈ"
+  ],
+  "call_whatsapp_lure": [
+    "call this number", "whatsapp", "rabta karein", "call karein",
+    "is number par", "helpline par call", "num par call", "رابطہ کریں", "کال کریں"
+  ],
+  "prize_grant_lure": [
+    "bisp", "ehsaas", "benazir", "25000", "25,000", "jeeto", "inaam",
+    "prize", "lottery", "winner", "congratulations", "mubarak",
+    "easyload", "free balance", "claim now", "مبارک", "انعام", "احساس"
+  ],
+  "authority_bank_impersonation": [
+    "pta", "fbr", "nadra", "sim block", "sim band", "account block",
+    "account band", "account suspended", "biometric verify", "tasdeeq",
+    "verify immediately", "unauthorized access", "account locked",
+    "fbr notice", "income tax refund", "اکاؤنٹ بند", "سم بند"
+  ],
+  "payment_transfer_lure": [
+    "send money", "ibft", "raast", "bhejein", "jama karwayein",
+    "processing fee", "fee jama", "رقم بھیجیں"
+  ],
+  "roman_urdu_variants": {
+    "karain": "karein",
+    "karen": "karein",
+    "bhejen": "bhejein",
+    "bhejo": "bhejein",
+    "batain": "batayein",
+    "mubarik": "mubarak",
+    "tasdiq": "tasdeeq",
+    "karwain": "karwayein",
+    "krwain": "karwayein"
+  }
+}

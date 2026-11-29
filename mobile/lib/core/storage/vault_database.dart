@@ -110,6 +110,23 @@ class VaultDatabase {
     );
   }
 
+  /// Atomically updates all migrated items inside a single SQLite transaction.
+  /// WHY: Prevents partial migration or data loss if a failure occurs mid-batch.
+  Future<void> replaceItemsInTransaction(List<VaultItem> items) async {
+    if (items.isEmpty) return;
+    final db = await instance.database;
+    await db.transaction((txn) async {
+      for (final item in items) {
+        await txn.update(
+          'vault_items',
+          item.toSqliteMap(),
+          where: 'id = ?',
+          whereArgs: [item.id],
+        );
+      }
+    });
+  }
+
   /// Soft-deletes an item (sets tombstone flag isDeleted = 1)
   Future<void> deleteItem(String id) async {
     final db = await instance.database;

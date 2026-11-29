@@ -11,10 +11,9 @@ module.exports = (req, res, next) => {
 
   const token = authHeader.split(' ')[1];
   try {
-    // WHY: Enforcing audience 'securevault-admin' ensures a standard user JWT
-    // (even if signed with the same secret) can never be accepted as an admin token.
-    const adminSecret = process.env.JWT_ADMIN_SECRET || process.env.JWT_ACCESS_SECRET;
-    const decoded = jwt.verify(token, adminSecret, {
+    // WHY: Use dedicated JWT_ADMIN_SECRET and enforce audience 'securevault-admin'
+    // so standard user JWTs can never be accepted on admin routes.
+    const decoded = jwt.verify(token, process.env.JWT_ADMIN_SECRET, {
       audience: 'securevault-admin',
     });
     if (decoded.role !== 'admin') {

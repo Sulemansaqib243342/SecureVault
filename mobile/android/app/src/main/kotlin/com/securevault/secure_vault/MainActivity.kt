@@ -132,6 +132,31 @@ class MainActivity : FlutterFragmentActivity() {
                             }
                         }
                     }
+                    "openSystemSettings" -> {
+                        val type = call.argument<String>("type") ?: "wifi"
+                        val action = when (type) {
+                            "vpn" -> android.provider.Settings.ACTION_VPN_SETTINGS
+                            "private_dns", "wifi" -> android.provider.Settings.ACTION_WIRELESS_SETTINGS
+                            "location" -> android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS
+                            else -> android.provider.Settings.ACTION_SETTINGS
+                        }
+                        try {
+                            val intent = android.content.Intent(action).apply {
+                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            try {
+                                startActivity(android.content.Intent(android.provider.Settings.ACTION_SETTINGS).apply {
+                                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                })
+                                result.success(true)
+                            } catch (e: Exception) {
+                                result.error("SETTINGS_OPEN_FAILED", e.message, null)
+                            }
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }

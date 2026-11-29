@@ -32,12 +32,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   void _refreshScores() {
+    final dashboard = Provider.of<DashboardProvider>(context, listen: false);
+    if (!dashboard.hasAudited) return;
+
     final vault = Provider.of<VaultProvider>(context, listen: false);
     final permissions = Provider.of<PermissionProvider>(context, listen: false);
     final wifi = Provider.of<WifiProvider>(context, listen: false);
     final breach = Provider.of<BreachProvider>(context, listen: false);
 
-    Provider.of<DashboardProvider>(context, listen: false).recalculate(
+    dashboard.recalculate(
       vaultProvider: vault,
       permissionProvider: permissions,
       wifiProvider: wifi,
@@ -88,25 +91,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
       body: Consumer<DashboardProvider>(
         builder: (context, dashboard, child) {
-          final breakdown = dashboard.breakdown ??
-              SecurityScoreBreakdown.calculate(
-                isMasterPasswordSet: vault.isMasterPasswordSet,
-                isBiometricEnabled: vault.isBiometricEnabled,
-                vaultItemsCount: vault.items.length,
-                pwnedPasswordsCount: breach.pwnedVaultItemsCount,
-                totalAuditedApps: permissions.totalCount,
-                criticalAppsCount: permissions.criticalCount,
-                highRiskAppsCount: permissions.highCount,
-                isWifiConnected: wifi.activeWifi?.connected ?? true,
-                isWifiOpen: wifi.activeWifi?.isOpen ?? false,
-                isWifiWep: wifi.activeWifi?.securityType.contains('WEP') ?? false,
-                isCaptivePortal: wifi.activeWifi?.isCaptivePortal ?? false,
-                isDnsSuspicious: wifi.activeWifi?.riskFactors
-                        .any((r) => r.contains('DNS')) ??
-                    false,
-                hasFlagSecure: true,
-                hasClipboardProtection: true,
-              );
+          final breakdown = dashboard.breakdown;
 
           final isAuditing = dashboard.isAuditing;
 

@@ -106,5 +106,27 @@ void main() {
         isTrue,
       );
     });
+
+    test('SecurityScoreBreakdown.zero() starts at 0 and round-trips toMap/fromMap', () {
+      final zero = SecurityScoreBreakdown.zero();
+      expect(zero.totalScore, 0);
+      expect(zero.vaultScore, 0);
+      expect(zero.permissionsScore, 0);
+      expect(zero.wifiScore, 0);
+      expect(zero.phishingScore, 0);
+      expect(zero.hardeningScore, 0);
+
+      final restored = SecurityScoreBreakdown.fromMap({
+        'totalScore': 78,
+        'gradeCode': 'B',
+        'vaultScore': 25,
+        'permissionsScore': 20,
+        'wifiScore': 15,
+        'phishingScore': 10,
+        'hardeningScore': 8,
+      });
+      expect(restored.totalScore, 78);
+      expect(restored.grade, SecurityGrade.b);
+    });
   });
 }

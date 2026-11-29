@@ -36,9 +36,11 @@ class ApiClient {
     _dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
-          final customUrl = await _storage.read(key: _keyBaseUrl);
-          if (customUrl != null && customUrl.trim().isNotEmpty) {
-            options.baseUrl = customUrl.trim();
+          if (!kReleaseMode) {
+            final customUrl = await _storage.read(key: _keyBaseUrl);
+            if (customUrl != null && customUrl.trim().isNotEmpty) {
+              options.baseUrl = customUrl.trim();
+            }
           }
           // WHY: Enforce HTTPS in release builds so JWTs, salts, and telemetry
           // are never transmitted over plaintext HTTP in production.
@@ -58,30 +60,6 @@ class ApiClient {
           return handler.next(options);
         },
         onError: (DioException error, handler) async {
-          // Debug-only physical phone fallback if 10.0.2.2 (emulator IP) fails:
-          if (!kReleaseMode &&
-              (error.type == DioExceptionType.connectionError ||
-                  error.type == DioExceptionType.connectionTimeout) &&
-              error.requestOptions.baseUrl.contains('10.0.2.2')) {
-            const fallbackUrl = 'http://192.168.100.103:5050/api/v1';
-            await _storage.write(key: _keyBaseUrl, value: fallbackUrl);
-            _dio.options.baseUrl = fallbackUrl;
-            error.requestOptions.baseUrl = fallbackUrl;
-
-            try {
-              final response = await _dio.request(
-                error.requestOptions.path,
-                data: error.requestOptions.data,
-                queryParameters: error.requestOptions.queryParameters,
-                options: Options(
-                  method: error.requestOptions.method,
-                  headers: error.requestOptions.headers,
-                ),
-              );
-              return handler.resolve(response);
-            } catch (_) {}
-          }
-
           if (error.response?.statusCode == 401 && !_isRefreshing) {
             final refreshed = await _refreshToken();
             if (refreshed) {
@@ -121,10 +99,13 @@ class ApiClient {
         return false;
       }
 
-      final customUrl = await _storage.read(key: _keyBaseUrl);
-      final baseUrl = (customUrl != null && customUrl.trim().isNotEmpty)
-          ? customUrl.trim()
-          : ApiEndpoints.defaultBaseUrl;
+      String baseUrl = ApiEndpoints.defaultBaseUrl;
+      if (!kReleaseMode) {
+        final customUrl = await _storage.read(key: _keyBaseUrl);
+        if (customUrl != null && customUrl.trim().isNotEmpty) {
+          baseUrl = customUrl.trim();
+        }
+      }
 
       final res = await Dio().post(
         '$baseUrl${ApiEndpoints.refresh}',
@@ -166,17 +147,20 @@ class ApiClient {
   }
 
   Future<String> getBaseUrl() async {
-    final customUrl = await _storage.read(key: _keyBaseUrl);
-    return (customUrl != null && customUrl.trim().isNotEmpty)
-        ? customUrl.trim()
-        : ApiEndpoints.defaultBaseUrl;
+    if (!kReleaseMode) {
+      final customUrl = await _storage.read(key: _keyBaseUrl);
+      if (customUrl != null && customUrl.trim().isNotEmpty) {
+        return customUrl.trim();
+      }
+    }
+    return ApiEndpoints.defaultBaseUrl;
   }
 
   Future<void> setBaseUrl(String url) async {
-    final trimmed = url.trim();
-    if (kReleaseMode && !trimmed.toLowerCase().startsWith('https://')) {
-      throw ArgumentError('Release builds require an HTTPS backend URL.');
+    if (kReleaseMode) {
+      throw UnsupportedError('Custom server URL overrides are disabled in release builds.');
     }
+    final trimmed = url.trim();
     await _storage.write(key: _keyBaseUrl, value: trimmed);
     _dio.options.baseUrl = trimmed;
   }

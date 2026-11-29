@@ -1,10 +1,28 @@
 {
-  "perDangerousPermission": 10,
-  "smsAccess": 30,
-  "spywareCombo": 35,
-  "micOrCamera": 15,
-  "contactsInternet": 25,
-  "overlay": 30,
-  "systemAppMultiplier": 0.2,
-  "playStoreMultiplier": 0.4
+  "perGrantedDangerousPermission": 7,
+  "requestedOnlyMultiplier": 0.2,
+  "sideloadedOrUnknownInstaller": 25,
+  "accessibilityServiceEnabled": 30,
+  "notificationListenerEnabled": 25,
+  "deviceAdminEnabled": 25,
+  "installPackagesGranted": 25,
+  "overlayGranted": 20,
+  "hiddenNonSystemApp": 20,
+  "oldTargetSdkThreshold": 29,
+  "oldTargetSdkPenalty": 10,
+  "recentInstallDays": 7,
+  "recentInstallComboBonus": 10,
+  "smsAndContactsOrNetCombo": 25,
+  "trustedStoreDiscount": 25,
+  "systemAppDiscount": 35,
+  "registryVerifiedDiscount": 40,
+  "longInstalledCleanDiscount": 10,
+  "trustedInstallers": [
+    "com.android.vending",
+    "com.sec.android.app.samsungapps",
+    "com.huawei.appmarket",
+    "com.amazon.venezia",
+    "com.oppo.market",
+    "com.xiaomi.market"
+  ]
 }

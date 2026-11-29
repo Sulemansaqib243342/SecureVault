@@ -27,6 +27,7 @@ class PermissionProvider extends ChangeNotifier {
   }
 
   List<AppPermissionInfo> _apps = [];
+  Map<String, String> _userPinnedCerts = {};
   bool _isLoading = false;
   String? _error;
   String _searchQuery = '';
@@ -34,6 +35,11 @@ class PermissionProvider extends ChangeNotifier {
 
   Future<void> _loadCachedApps() async {
     try {
+      final pinsJson = await _storage.read(key: 'sv_trusted_app_pins');
+      if (pinsJson != null && pinsJson.isNotEmpty) {
+        final decoded = jsonDecode(pinsJson) as Map<String, dynamic>;
+        _userPinnedCerts = decoded.map((k, v) => MapEntry(k, v.toString()));
+      }
       final cachedJson = await _storage.read(key: 'cached_audited_apps');
       if (cachedJson != null && cachedJson.isNotEmpty && _apps.isEmpty) {
         final List<dynamic> list = jsonDecode(cachedJson);
@@ -41,6 +47,26 @@ class PermissionProvider extends ChangeNotifier {
         notifyListeners();
       }
     } catch (_) {}
+  }
+
+  /// Pins packageName -> certSha256 locally as user-trusted; alerts if cert changes later
+  Future<void> markAppTrusted(AppPermissionInfo app) async {
+    if (app.certSha256.isEmpty) return;
+    _userPinnedCerts[app.packageName] = app.certSha256;
+    await _storage.write(
+      key: 'sv_trusted_app_pins',
+      value: jsonEncode(_userPinnedCerts),
+    );
+    await scanApps();
+  }
+
+  Future<void> unmarkAppTrusted(String packageName) async {
+    _userPinnedCerts.remove(packageName);
+    await _storage.write(
+      key: 'sv_trusted_app_pins',
+      value: jsonEncode(_userPinnedCerts),
+    );
+    await scanApps();
   }
 
   List<AppPermissionInfo> get apps => _apps;
@@ -103,7 +129,9 @@ class PermissionProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final results = await _service.getAuditedApps();
+      final results = await _service.getAuditedApps(
+        userPinnedCerts: _userPinnedCerts,
+      );
       _apps = results;
       // Opt-in coarse telemetry: send only counts/severity, never package names
       if (criticalCount > 0 || highCount > 0) {

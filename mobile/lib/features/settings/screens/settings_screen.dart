@@ -5,7 +5,7 @@
 // Phase 2: Static layout. Later phases will wire real settings.
 // ============================================
 
-import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -161,10 +161,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
             },
           ),
           _buildSettingsTile(
+            icon: Icons.password_outlined,
+            title: 'Change Master Password',
+            subtitle: 'Re-encrypt vault with a new Master Password',
+            onTap: () => _showChangeMasterPasswordDialog(vault),
+          ),
+          _buildSettingsTile(
             icon: Icons.download_outlined,
-            title: 'Export Vault',
-            subtitle: 'Export encrypted backup to clipboard',
+            title: 'Export Encrypted Backup',
+            subtitle: 'Password-protected AES-256-GCM + Argon2id backup',
             onTap: () => _showExportVaultDialog(vault),
+          ),
+          _buildSettingsTile(
+            icon: Icons.upload_outlined,
+            title: 'Import Encrypted Backup',
+            subtitle: 'Restore items from a password-protected backup',
+            onTap: () => _showImportVaultDialog(vault),
           ),
           FutureBuilder<String>(
             future: ApiClient.instance.getBaseUrl(),
@@ -373,6 +385,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _showServerUrlDialog(BuildContext context, String currentUrl) {
+    if (kReleaseMode) {
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          title: const Text('Production Backend URL', style: TextStyle(color: Colors.white, fontSize: 18)),
+          content: Text(
+            'Release builds enforce HTTPS and are locked to:\n\n$currentUrl\n\nCustom HTTP URL overrides are only enabled in debug builds.',
+            style: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
+          ),
+          actions: [
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx),
+              style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.black),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
     final controller = TextEditingController(text: currentUrl);
 
     showDialog(
@@ -381,13 +415,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
         return AlertDialog(
           backgroundColor: AppColors.surface,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text('Backend API Server URL', style: TextStyle(color: Colors.white, fontSize: 18)),
+          title: const Text('Backend API Server URL (Debug)', style: TextStyle(color: Colors.white, fontSize: 18)),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const Text(
-                'Select preset or enter your PC\'s Wi-Fi IP address if testing on a physical phone:',
+                'Select preset or enter your backend API URL (e.g. your PC LAN IP in debug mode):',
                 style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
               ),
               const SizedBox(height: 14),
@@ -410,14 +444,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   Expanded(
                     child: OutlinedButton(
                       onPressed: () {
-                        controller.text = 'http://192.168.100.103:5050/api/v1';
+                        controller.text = 'https://securevault001.vercel.app/api/v1';
                       },
                       style: OutlinedButton.styleFrom(
                         foregroundColor: AppColors.cyberBlue,
                         side: const BorderSide(color: AppColors.cyberBlue),
                         padding: const EdgeInsets.symmetric(vertical: 8),
                       ),
-                      child: const Text('Real Phone (Wi-Fi)', style: TextStyle(fontSize: 11)),
+                      child: const Text('Vercel Production', style: TextStyle(fontSize: 11)),
                     ),
                   ),
                 ],
@@ -447,6 +481,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   final messenger = ScaffoldMessenger.of(context);
                   Navigator.pop(ctx);
                   await ApiClient.instance.setBaseUrl(newUrl);
+                  if (mounted) setState(() {});
                   messenger.showSnackBar(
                     SnackBar(
                       content: Text('API Server URL updated to: $newUrl'),
@@ -538,6 +573,82 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  void _showChangeMasterPasswordDialog(VaultProvider vault) {
+    if (!vault.isUnlocked) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please unlock your vault first.'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
+
+    final currentCtrl = TextEditingController();
+    final newCtrl = TextEditingController();
+    var busy = false;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setState) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          title: const Text('Change Master Password', style: TextStyle(color: Colors.white)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: currentCtrl,
+                obscureText: true,
+                style: const TextStyle(color: Colors.white),
+                decoration: const InputDecoration(labelText: 'Current Master Password'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: newCtrl,
+                obscureText: true,
+                style: const TextStyle(color: Colors.white),
+                decoration: const InputDecoration(labelText: 'New Master Password (min 8 chars)'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: busy ? null : () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.black),
+              onPressed: busy
+                  ? null
+                  : () async {
+                      setState(() => busy = true);
+                      final ok = await vault.changeMasterPassword(
+                        currentPassword: currentCtrl.text,
+                        newPassword: newCtrl.text,
+                      );
+                      if (!ctx.mounted) return;
+                      Navigator.pop(ctx);
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            ok
+                                ? 'Master password changed and vault re-encrypted.'
+                                : 'Failed: check current password and ensure new password is 8+ chars.',
+                          ),
+                          backgroundColor: ok ? AppColors.safe : AppColors.danger,
+                        ),
+                      );
+                    },
+              child: Text(busy ? 'Re-encrypting...' : 'Update'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _showExportVaultDialog(VaultProvider vault) {
     if (!vault.isUnlocked) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -549,31 +660,124 @@ class _SettingsScreenState extends State<SettingsScreen> {
       return;
     }
 
-    final backupData = {
-      'app': 'SecureVault',
-      'version': '1.0.0',
-      'exportedAt': DateTime.now().toIso8601String(),
-      'itemCount': vault.items.length,
-      'items': vault.items.map((it) => it.toSqliteMap()).toList(),
-    };
-
-    final jsonStr = jsonEncode(backupData);
-    Clipboard.setData(ClipboardData(text: jsonStr));
-
+    final pwdCtrl = TextEditingController();
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surface,
-        title: const Text('Vault Backup Exported', style: TextStyle(color: Colors.white)),
-        content: Text(
-          'Encrypted backup for ${vault.items.length} items has been generated and copied to your clipboard.\n\nYou can safely save this text file as an offline backup.',
-          style: const TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.5),
+        title: const Text('Export Encrypted Backup', style: TextStyle(color: Colors.white)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Enter a strong backup password (8+ chars). Your items will be encrypted with Argon2id + AES-256-GCM.',
+              style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: pwdCtrl,
+              obscureText: true,
+              style: const TextStyle(color: Colors.white),
+              decoration: const InputDecoration(labelText: 'Backup Password'),
+            ),
+          ],
         ),
         actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.black),
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Done'),
+            onPressed: () async {
+              try {
+                final jsonStr = await vault.exportEncryptedBackup(pwdCtrl.text);
+                await Clipboard.setData(ClipboardData(text: jsonStr));
+                if (!ctx.mounted) return;
+                Navigator.pop(ctx);
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Encrypted backup for ${vault.items.length} items copied to clipboard.'),
+                    backgroundColor: AppColors.safe,
+                  ),
+                );
+              } catch (e) {
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Export failed: $e'), backgroundColor: AppColors.danger),
+                );
+              }
+            },
+            child: const Text('Export & Copy'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showImportVaultDialog(VaultProvider vault) {
+    if (!vault.isUnlocked) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please unlock your vault first to import a backup.'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
+
+    final jsonCtrl = TextEditingController();
+    final pwdCtrl = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Import Encrypted Backup', style: TextStyle(color: Colors.white)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: jsonCtrl,
+                maxLines: 4,
+                style: const TextStyle(color: Colors.white, fontSize: 11, fontFamily: 'monospace'),
+                decoration: const InputDecoration(labelText: 'Paste Encrypted Backup JSON'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: pwdCtrl,
+                obscureText: true,
+                style: const TextStyle(color: Colors.white),
+                decoration: const InputDecoration(labelText: 'Backup Password'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.black),
+            onPressed: () async {
+              try {
+                final count = await vault.importEncryptedBackup(
+                  backupJson: jsonCtrl.text.trim(),
+                  backupPassword: pwdCtrl.text,
+                );
+                if (!ctx.mounted) return;
+                Navigator.pop(ctx);
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Imported $count item(s) into vault.'),
+                    backgroundColor: AppColors.safe,
+                  ),
+                );
+              } catch (e) {
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Import failed: $e'), backgroundColor: AppColors.danger),
+                );
+              }
+            },
+            child: const Text('Import'),
           ),
         ],
       ),

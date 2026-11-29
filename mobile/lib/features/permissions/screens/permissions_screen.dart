@@ -675,10 +675,52 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
                     const SizedBox(height: 16),
                   ],
 
-                  // Dangerous Permissions
-                  const Text(
-                    'Requested Dangerous Permissions',
-                    style: TextStyle(
+                  // Trust Signals (reduces risk score)
+                  if (app.trustSignals.isNotEmpty) ...[
+                    const Text(
+                      'Trust Signals',
+                      style: TextStyle(
+                        color: AppColors.safe,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ...app.trustSignals.map(
+                      (sig) => Container(
+                        margin: const EdgeInsets.only(bottom: 6),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: AppColors.safe.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                              color: AppColors.safe.withValues(alpha: 0.3)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.verified_user,
+                                color: AppColors.safe, size: 16),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                sig,
+                                style: const TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+
+                  // Neutral Capabilities (separated from risk severity)
+                  Text(
+                    'Capabilities (${app.grantedPermissions.length} granted, ${app.requestedOnlyPermissions.length} requested)',
+                    style: const TextStyle(
                       color: AppColors.textPrimary,
                       fontWeight: FontWeight.bold,
                       fontSize: 15,
@@ -687,8 +729,8 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
                   const SizedBox(height: 8),
                   if (app.dangerousPermissions.isEmpty)
                     const Text(
-                      'No dangerous permissions requested.',
-                      style: TextStyle(color: AppColors.safe, fontSize: 13),
+                      'No sensitive capabilities requested.',
+                      style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
                     )
                   else
                     Wrap(
@@ -708,7 +750,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
                               child: Text(
                                 p,
                                 style: const TextStyle(
-                                  color: AppColors.textPrimary,
+                                  color: AppColors.textSecondary,
                                   fontSize: 12,
                                 ),
                               ),
@@ -717,7 +759,44 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
                           .toList(),
                     ),
 
-                  const SizedBox(height: 28),
+                  const SizedBox(height: 24),
+
+                  // Action Buttons: Manage Settings + Mark as Trusted (Cert Pinning)
+                  if (app.certSha256.isNotEmpty) ...[
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        Navigator.pop(context);
+                        if (app.isUserTrusted) {
+                          await provider.unmarkAppTrusted(app.packageName);
+                        } else {
+                          await provider.markAppTrusted(app);
+                        }
+                      },
+                      icon: Icon(
+                        app.isUserTrusted ? Icons.remove_moderator : Icons.verified_user_outlined,
+                        color: app.isUserTrusted ? AppColors.warning : AppColors.safe,
+                      ),
+                      label: Text(
+                        app.isUserTrusted
+                            ? 'Remove Local Trust Pin'
+                            : 'Mark as Trusted (Pin Signing Cert)',
+                        style: TextStyle(
+                          color: app.isUserTrusted ? AppColors.warning : AppColors.safe,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        side: BorderSide(
+                          color: app.isUserTrusted ? AppColors.warning : AppColors.safe,
+                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
 
                   // Action Button to Manage Settings
                   ElevatedButton.icon(

@@ -65,14 +65,12 @@ Even in the event of an adversary acquiring full access to the cloud backend or 
 - Direct deep link opens system settings so users can revoke permissions with 1 tap.
 
 ### 4. 🎣 Phishing URL & Smishing Threat Detector
-- 8-vector on-device static heuristic rules engine (Zero cloud latency, zero privacy loss).
-- Targeted protection against typosquatting of Pakistani financial institutions (JazzCash, EasyPaisa, Meezan Bank, HBL, NADRA).
-- Natural language keyword scanner for urgency cues in SMS scams.
+- Layered detection: **Heuristic Rules** (OpenPhish blocklist, length-aware Levenshtein + token-boundary brand matching, Roman Urdu/Urdu/English smishing patterns) → **On-Device ML** (`MlClassifier` TF-IDF + Logistic Regression) → **Optional Cloud Deep Scan** (`POST /api/v1/analyze` with on-device CNIC/phone/OTP redaction).
+- Optional opt-in `RECEIVE_SMS` **foreground scanning only** (active while the app is open).
 
 ### 5. 📡 Wi-Fi Security & Rogue AP Scanner
-- Native Kotlin `WifiSecurityScanner.kt` inspects encryption protocols (WPA3, WPA2, WEP, Open).
-- Analyzes Gateway IP routing, DNS server anomalies, and captive portal interception traps.
-- Gracefully handles Android 10+ scan throttling limits.
+- Native Kotlin `WifiSecurityScanner.kt` inspects encryption protocols (WPA3, WPA2, WEP, Open, Android 13+ `currentSecurityType`), `6 GHz` band, hidden SSID, channel congestion, VPN (`TRANSPORT_VPN`), and Private DNS posture.
+- Pure-Dart `WifiSecurityAnalyzer` provides TOFU network pinning (salted SSID hash + BSSID set), security downgrade alerts, DoH vs system DNS integrity (`/16` CDN tolerance), HTTPS canary verification, suspicious SSID imitation checks, local hashed scan history, and a 0–100 Trust Score. All findings are framed as **indications, not proof**.
 
 ### 6. 📊 Security Dashboard & Aggregated Scoring Engine (0-100)
 - Real-time weighted cyber posture score combining Vault, Permissions, Wi-Fi, Phishing, and Hardening.
@@ -124,16 +122,11 @@ npm run dev
 
 | Component | Test Suite | Result |
 | :--- | :--- | :--- |
-| **Mobile Cryptography** | `crypto_test.dart` (AES-256-GCM + Argon2id) | ✅ PASS |
-| **HaveIBeenPwned** | `hibp_test.dart` ($k$-Anonymity SHA-1 matching) | ✅ PASS |
-| **Permission Auditor** | `hibp_test.dart` (Malware heuristic risk model) | ✅ PASS |
-| **Phishing Heuristics** | `phishing_and_wifi_test.dart` (Typosquatting & Smishing) | ✅ PASS |
-| **Wi-Fi Scanner** | `phishing_and_wifi_test.dart` (Network risk mapping) | ✅ PASS |
-| **Security Dashboard** | `dashboard_scoring_test.dart` (0-100 scoring engine) | ✅ PASS |
-| **Mobile Code Health** | `flutter analyze` | ✅ 0 errors, 0 warnings |
-| **Android Packaging** | `flutter build apk --debug` | ✅ Built `app-debug.apk` |
-| **Backend Integration** | `node test-api.js` & `node test-telemetry.js` | ✅ 100% PASS on Atlas |
-| **Admin Web Build** | `npm run build` (Vite 8 production build) | ✅ `✓ built in 2.85s` |
+| **Mobile Unit Tests** | `flutter test` (all 7 suites, 45 tests) | ✅ 45 / 45 PASS |
+| **Mobile Code Health** | `flutter analyze` | ✅ 0 issues |
+| **Android Release APK** | `flutter build apk --release` (R8 minified) | ✅ Built `app-release.apk` (`54.8 MB`) |
+| **Backend Security & API** | `node test-deepscan.js` (6/6) & `node test-api.js` (14/14) | ✅ 100% PASS |
+| **Admin Web Build** | `npm run lint` (`oxlint` 0 errors) & `npm run build` | ✅ `✓ built in 763ms` |
 
 ---
 

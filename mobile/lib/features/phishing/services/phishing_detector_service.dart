@@ -1,24 +1,33 @@
 // ============================================
-// PhishingDetectorService — Heuristic URL & SMS Phishing Analyzer
+// PhishingDetectorService — Multi-Layer URL & SMS Phishing Analyzer
 //
-// Evaluates URLs and SMS messages using multi-layer heuristic security checks:
-// 1. Registrable-domain (eTLD+1) parsing + allowlist of brand-owned domains
-// 2. Homoglyph normalization + Levenshtein edit-distance (<= 2) typosquatting
-// 3. OpenPhish local community blocklist check (privacy-friendly, on-device)
-// 4. Direct IP address hostnames & Punycode/IDN homograph deception
-// 5. High-risk TLDs, URL shorteners, very long URLs (> 100 chars)
-// 6. Userinfo '@' spoofing, excessive subdomains, and smishing urgency cues
+// Evaluates URLs and SMS messages using:
+// 1. Registrable-domain (eTLD+1) parsing + brand-owned domain allowlist
+// 2. Length-aware Levenshtein typosquatting (<=1 for SLD<=5, <=2 for longer)
+//    with token-boundary checks (prevents `bbc.com`->HBL, `pineapple`->Apple)
+// 3. OpenPhish local community blocklist check (privacy-friendly)
+// 4. SMS-specific features (OTP/PIN/CNIC solicitation, call/WhatsApp lures,
+//    prize/BISP grants, PTA/FBR/NADRA/bank impersonation, payment requests)
+// 5. Roman Urdu & Urdu pattern matching loaded from smishing_patterns.json
+// 6. 4-state verdict: Dangerous / Suspicious / Low risk / Unknown (never bare "Safe")
 // ============================================
 
+import 'dart:convert';
 import 'dart:math';
+import 'package:flutter/services.dart';
 import '../models/phishing_analysis_result.dart';
 import 'phishing_blocklist_service.dart';
 
 class PhishingDetectorService {
   final PhishingBlocklistService? _blocklist;
+  Map<String, dynamic>? _patterns;
 
-  PhishingDetectorService({PhishingBlocklistService? blocklist})
-      : _blocklist = blocklist ?? PhishingBlocklistService.instance;
+  PhishingDetectorService({
+    PhishingBlocklistService? blocklist,
+    Map<String, dynamic>? patterns,
+  })  : _blocklist = blocklist ?? PhishingBlocklistService.instance {
+    _patterns = patterns;
+  }
 
   static const _suspiciousTlds = {
     'xyz', 'top', 'tk', 'ml', 'ga', 'cf', 'gq', 'work', 'click', 'buzz',
@@ -36,8 +45,6 @@ class PhishingDetectorService {
     'co.in', 'com.au', 'com.br', 'co.jp',
   };
 
-  // Official brand-owned domains (prevents false positives on subdomains like
-  // usercontent.googleusercontent.com or login.microsoftonline.com)
   static const Map<String, List<String>> _legitimateDomains = {
     'JazzCash': ['jazzcash.com.pk'],
     'EasyPaisa': ['easypaisa.com.pk'],
@@ -57,23 +64,72 @@ class PhishingDetectorService {
     'Binance': ['binance.com'],
   };
 
-  static const _urgencyKeywords = [
-    'urgent', 'suspended', 'blocked', 'verify immediately', 'lottery',
-    'winner', 'prize', 'bisp', 'ehsaas', 'income tax refund', 'fbr notice',
-    'otp', 'warning', 'unauthorized access', 'bank verification',
-    'update cnic', 'account locked', 'congratulations', 'claim now',
-  ];
+  static const Map<String, dynamic> _defaultPatterns = {
+    'otp_pin_cnic_solicitation': [
+      'otp', 'pin', 'mpin', 'cvv', 'cnic', 'password', 'verification code',
+      'code bhejein', 'otp bhejein', 'otp batayein', 'pin batayein',
+      'apna cnic', 'cnic number', 'tasdeeqi code', 'تصدیقی کوڈ', 'پن کوڈ', 'شناختی کارڈ',
+    ],
+    'call_whatsapp_lure': [
+      'call this number', 'whatsapp', 'rabta karein', 'call karein',
+      'is number par', 'helpline par call', 'رابطہ کریں', 'کال کریں',
+    ],
+    'prize_grant_lure': [
+      'bisp', 'ehsaas', 'benazir', '25000', '25,000', 'jeeto', 'inaam',
+      'prize', 'lottery', 'winner', 'congratulations', 'mubarak',
+      'easyload', 'free balance', 'claim now', 'مبارک', 'انعام', 'احساس',
+    ],
+    'authority_bank_impersonation': [
+      'pta', 'fbr', 'nadra', 'sim block', 'sim band', 'account block',
+      'account band', 'account suspended', 'biometric verify', 'tasdeeq',
+      'verify immediately', 'unauthorized access', 'account locked',
+      'fbr notice', 'income tax refund', 'اکاؤنٹ بند', 'سم بند',
+    ],
+    'payment_transfer_lure': [
+      'send money', 'ibft', 'raast', 'bhejein', 'jama karwayein',
+      'processing fee', 'fee jama', 'رقم بھیجیں',
+    ],
+    'roman_urdu_variants': {
+      'karain': 'karein',
+      'karen': 'karein',
+      'bhejen': 'bhejein',
+      'bhejo': 'bhejein',
+      'batain': 'batayein',
+      'mubarik': 'mubarak',
+      'tasdiq': 'tasdeeq',
+      'karwain': 'karwayein',
+      'krwain': 'karwayein',
+    },
+  };
 
   static final RegExp _urlRegex = RegExp(
     r'(https?:\/\/[^\s/$.?#].[^\s]*)',
     caseSensitive: false,
   );
+  static final RegExp _ipv4Regex = RegExp(r'^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$');
+  static final RegExp _pkPhoneRegex = RegExp(r'(?:\+92|0)3[0-9]{2}[-\s]?[0-9]{7}');
 
-  static final RegExp _ipv4Regex = RegExp(
-    r'^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$',
-  );
+  Future<void> loadPatterns() async {
+    if (_patterns != null) return;
+    try {
+      final raw = await rootBundle.loadString('assets/config/smishing_patterns.json');
+      _patterns = jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {
+      _patterns = _defaultPatterns;
+    }
+  }
 
-  /// Extracts the registrable domain (eTLD+1) from a hostname.
+  Map<String, dynamic> get _activePatterns => _patterns ?? _defaultPatterns;
+
+  String _normalizeText(String raw) {
+    var lower = raw.toLowerCase();
+    final variants = (_activePatterns['roman_urdu_variants'] as Map<String, dynamic>?) ?? {};
+    for (final entry in variants.entries) {
+      lower = lower.replaceAll(RegExp('\\b${RegExp.escape(entry.key)}\\b'), entry.value.toString());
+    }
+    return lower;
+  }
+
   static String extractRegistrableDomain(String host) {
     final clean = host.toLowerCase().trim();
     final parts = clean.split('.').where((p) => p.isNotEmpty).toList();
@@ -85,7 +141,6 @@ class PhishingDetectorService {
     return lastTwo;
   }
 
-  /// Normalizes common homoglyphs & leetspeak substitutions for typosquatting checks
   static String normalizeHomoglyphs(String input) {
     return input
         .toLowerCase()
@@ -94,16 +149,15 @@ class PhishingDetectorService {
         .replaceAll('3', 'e')
         .replaceAll('5', 's')
         .replaceAll('rn', 'm')
-        .replaceAll('а', 'a') // Cyrillic a
-        .replaceAll('е', 'e') // Cyrillic e
-        .replaceAll('о', 'o') // Cyrillic o
-        .replaceAll('р', 'p') // Cyrillic r
-        .replaceAll('с', 'c') // Cyrillic s
-        .replaceAll('х', 'x') // Cyrillic x
-        .replaceAll('і', 'i'); // Cyrillic i
+        .replaceAll('а', 'a')
+        .replaceAll('е', 'e')
+        .replaceAll('о', 'o')
+        .replaceAll('р', 'p')
+        .replaceAll('с', 'c')
+        .replaceAll('х', 'x')
+        .replaceAll('і', 'i');
   }
 
-  /// Standard Levenshtein edit distance
   static int levenshteinDistance(String a, String b) {
     if (a == b) return 0;
     if (a.isEmpty) return b.length;
@@ -116,10 +170,7 @@ class PhishingDetectorService {
       curr[0] = i;
       for (int j = 1; j <= b.length; j++) {
         final cost = a[i - 1] == b[j - 1] ? 0 : 1;
-        curr[j] = min(
-          min(curr[j - 1] + 1, prev[j] + 1),
-          prev[j - 1] + cost,
-        );
+        curr[j] = min(min(curr[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
       }
       for (int j = 0; j <= b.length; j++) {
         prev[j] = curr[j];
@@ -137,7 +188,25 @@ class PhishingDetectorService {
     return false;
   }
 
-  PhishingAnalysisResult analyze(String rawInput) {
+  /// Checks whether [token] appears as a standalone token in hyphen/dot-split SLD
+  /// (prevents `pineapple` from matching `apple`, and `hbl` from matching `bbc`).
+  static bool _matchesBrandToken(String normalizedSld, String brandSld) {
+    final tokens = normalizedSld.split(RegExp(r'[-_.]')).where((t) => t.isNotEmpty).toList();
+    if (tokens.contains(brandSld)) return true;
+    final maxDist = brandSld.length <= 5 ? 1 : 2;
+    if ((normalizedSld.length - brandSld.length).abs() <= maxDist) {
+      return levenshteinDistance(normalizedSld, brandSld) <= maxDist;
+    }
+    for (final tok in tokens) {
+      if ((tok.length - brandSld.length).abs() <= maxDist &&
+          levenshteinDistance(tok, brandSld) <= maxDist) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  PhishingAnalysisResult analyze(String rawInput, {String? senderId}) {
     final input = rawInput.trim();
     if (input.isEmpty) {
       return const PhishingAnalysisResult(
@@ -145,9 +214,11 @@ class PhishingDetectorService {
         isUrl: false,
         extractedUrls: [],
         riskScore: 0,
-        riskLevel: PhishingRiskLevel.safe,
+        confidence: 0.0,
+        riskLevel: PhishingRiskLevel.unknown,
         indicators: [],
         detectedKeywords: [],
+        whyReasons: ['No input provided to analyze.'],
         recommendations: ['Enter a URL or SMS message to analyze.'],
       );
     }
@@ -170,159 +241,188 @@ class PhishingDetectorService {
     final indicators = <ThreatIndicator>[];
     String? matchedBrand;
     final foundKeywords = <String>[];
+    final whyReasons = <String>[];
 
-    // Step 1: SMS urgency / social engineering check
-    final lowerInput = input.toLowerCase();
-    for (final kw in _urgencyKeywords) {
-      if (lowerInput.contains(kw)) {
-        foundKeywords.add(kw);
+    // Step 1: Normalized SMS & Roman Urdu / Urdu feature extraction
+    final normalizedText = _normalizeText(input);
+    final pat = _activePatterns;
+
+    int categoriesHit = 0;
+    void checkCategory(String key, String title, int pts, IndicatorSeverity sev) {
+      final list = ((pat[key] as List<dynamic>?) ?? []).map((e) => e.toString().toLowerCase());
+      final matched = <String>[];
+      for (final phrase in list) {
+        if (phrase.length <= 4 && RegExp(r'^[a-z0-9]+$').hasMatch(phrase)) {
+          if (RegExp('\\b${RegExp.escape(phrase)}\\b').hasMatch(normalizedText)) {
+            matched.add(phrase);
+          }
+        } else if (normalizedText.contains(phrase)) {
+          matched.add(phrase);
+        }
+      }
+      if (matched.isNotEmpty) {
+        categoriesHit++;
+        foundKeywords.addAll(matched);
+        score += pts;
+        final desc = 'Matched $title cues: ${matched.take(3).join(", ")}.';
+        whyReasons.add(desc);
+        indicators.add(ThreatIndicator(
+          title: title,
+          description: desc,
+          severity: sev,
+          isTriggered: true,
+        ));
       }
     }
 
-    if (foundKeywords.isNotEmpty) {
-      final isHighUrgency = foundKeywords.length >= 2;
-      score += isHighUrgency ? 35 : 20;
-      indicators.add(
-        ThreatIndicator(
-          title: 'Social Engineering Urgency Cues',
-          description:
-              'Detected suspicious high-pressure keywords: ${foundKeywords.take(3).join(', ')}.',
-          severity: isHighUrgency ? IndicatorSeverity.high : IndicatorSeverity.medium,
-          isTriggered: true,
-        ),
-      );
+    checkCategory('otp_pin_cnic_solicitation', 'OTP / PIN / CNIC Solicitation', 35, IndicatorSeverity.critical);
+    checkCategory('authority_bank_impersonation', 'Account / Authority Impersonation', 25, IndicatorSeverity.high);
+    checkCategory('prize_grant_lure', 'Prize / Cash-Grant Lure', 25, IndicatorSeverity.high);
+    checkCategory('call_whatsapp_lure', 'Call / WhatsApp Action Lure', 15, IndicatorSeverity.medium);
+    checkCategory('payment_transfer_lure', 'Payment / Fee Transfer Request', 25, IndicatorSeverity.high);
+
+    if (_pkPhoneRegex.hasMatch(input) && categoriesHit >= 1) {
+      score += 15;
+      const desc = 'Contains mobile number callback alongside urgent/scam cues.';
+      whyReasons.add(desc);
+      indicators.add(const ThreatIndicator(
+        title: 'Mobile Number Callback Lure',
+        description: desc,
+        severity: IndicatorSeverity.medium,
+        isTriggered: true,
+      ));
     }
 
-    // Step 2: URL Heuristic & Blocklist Analysis
-    if (targetUrlStr != null) {
-      Uri? uri;
-      try {
-        uri = Uri.parse(targetUrlStr);
-      } catch (_) {}
+    if (senderId != null && senderId.trim().isNotEmpty) {
+      final isNumericSender = RegExp(r'^\+?[0-9]{7,15}$').hasMatch(senderId.trim());
+      if (isNumericSender && categoriesHit >= 1) {
+        score += 15;
+        const desc = 'Hint: Sent from a personal numeric phone number rather than an alphanumeric brand ID.';
+        whyReasons.add(desc);
+        indicators.add(const ThreatIndicator(
+          title: 'Numeric Sender ID (Hint Only)',
+          description: desc,
+          severity: IndicatorSeverity.medium,
+          isTriggered: true,
+        ));
+      }
+    }
 
+    // Step 2: URL Heuristic & OpenPhish Blocklist Analysis
+    if (targetUrlStr != null) {
+      final uri = Uri.tryParse(targetUrlStr);
       if (uri != null) {
         final host = uri.host.toLowerCase();
         final scheme = uri.scheme.toLowerCase();
         final registrable = extractRegistrableDomain(host);
 
-        // Local OpenPhish Blocklist Match
         if (_blocklist != null && _blocklist.isBlacklisted(targetUrlStr)) {
           score += 75;
-          indicators.add(
-            const ThreatIndicator(
-              title: 'OpenPhish Blocklist Match',
-              description: 'URL or host matches a confirmed phishing domain in the local OpenPhish feed.',
-              severity: IndicatorSeverity.critical,
-              isTriggered: true,
-            ),
-          );
+          const desc = 'URL or host matches a confirmed phishing domain in the local OpenPhish feed.';
+          whyReasons.add(desc);
+          indicators.add(const ThreatIndicator(
+            title: 'OpenPhish Blocklist Match',
+            description: desc,
+            severity: IndicatorSeverity.critical,
+            isTriggered: true,
+          ));
         }
 
-        // Check 1: Insecure HTTP Protocol
         if (scheme == 'http') {
           score += 20;
-          indicators.add(
-            const ThreatIndicator(
-              title: 'Insecure Protocol (HTTP)',
-              description: 'The connection is unencrypted. Legitimate services mandate HTTPS.',
-              severity: IndicatorSeverity.medium,
-              isTriggered: true,
-            ),
-          );
+          const desc = 'Connection uses unencrypted HTTP instead of HTTPS.';
+          whyReasons.add(desc);
+          indicators.add(const ThreatIndicator(
+            title: 'Insecure Protocol (HTTP)',
+            description: desc,
+            severity: IndicatorSeverity.medium,
+            isTriggered: true,
+          ));
         } else {
-          indicators.add(
-            const ThreatIndicator(
-              title: 'HTTPS Encryption Present',
-              description: 'URL uses SSL/TLS encryption (Note: Many modern phishing sites also use free HTTPS).',
-              severity: IndicatorSeverity.info,
-              isTriggered: false,
-            ),
-          );
+          indicators.add(const ThreatIndicator(
+            title: 'HTTPS Encryption Present',
+            description: 'Uses TLS encryption (note: phishing sites can also use free HTTPS).',
+            severity: IndicatorSeverity.info,
+            isTriggered: false,
+          ));
         }
 
-        // Check 2: IP Address as Hostname
         if (_ipv4Regex.hasMatch(host)) {
           score += 45;
-          indicators.add(
-            ThreatIndicator(
-              title: 'Direct IP Address Hostname',
-              description: 'URL points directly to an IP ($host) rather than a verified domain name.',
-              severity: IndicatorSeverity.critical,
-              isTriggered: true,
-            ),
-          );
+          final desc = 'URL points directly to an IP ($host) rather than a verified domain.';
+          whyReasons.add(desc);
+          indicators.add(ThreatIndicator(
+            title: 'Direct IP Address Hostname',
+            description: desc,
+            severity: IndicatorSeverity.critical,
+            isTriggered: true,
+          ));
         }
 
-        // Check 3: IDN Homograph & Punycode Deception
         if (host.startsWith('xn--') || RegExp(r'[\u0400-\u04FF]').hasMatch(host)) {
           score += 40;
-          indicators.add(
-            const ThreatIndicator(
-              title: 'IDN Homograph Deception (Punycode)',
-              description: 'Domain uses Cyrillic or non-Latin lookalike characters to spoof authentic sites.',
-              severity: IndicatorSeverity.critical,
-              isTriggered: true,
-            ),
-          );
+          const desc = 'Domain uses Punycode or non-Latin lookalike characters.';
+          whyReasons.add(desc);
+          indicators.add(const ThreatIndicator(
+            title: 'IDN Homograph Deception (Punycode)',
+            description: desc,
+            severity: IndicatorSeverity.critical,
+            isTriggered: true,
+          ));
         }
 
-        // Check 4: Userinfo '@' Spoofing
         if (uri.userInfo.isNotEmpty || targetUrlStr.contains('@')) {
           score += 50;
-          indicators.add(
-            const ThreatIndicator(
-              title: 'Credential / Authority Spoofing (@ trick)',
-              description: 'URL contains "@" symbol to trick users into misreading the real destination server.',
-              severity: IndicatorSeverity.critical,
-              isTriggered: true,
-            ),
-          );
+          const desc = 'URL contains "@" to disguise the true destination host.';
+          whyReasons.add(desc);
+          indicators.add(const ThreatIndicator(
+            title: 'Credential / Authority Spoofing (@ trick)',
+            description: desc,
+            severity: IndicatorSeverity.critical,
+            isTriggered: true,
+          ));
         }
 
-        // Check 5: URL Shortener Domain
         if (_urlShorteners.contains(registrable) || _urlShorteners.contains(host)) {
           score += 25;
-          indicators.add(
-            ThreatIndicator(
-              title: 'URL Shortener Obfuscation ($registrable)',
-              description: 'Shortened links hide the true destination server and are frequently abused in smishing.',
-              severity: IndicatorSeverity.high,
-              isTriggered: true,
-            ),
-          );
+          final desc = 'URL shortener ($registrable) hides the final destination.';
+          whyReasons.add(desc);
+          indicators.add(ThreatIndicator(
+            title: 'URL Shortener Obfuscation ($registrable)',
+            description: desc,
+            severity: IndicatorSeverity.high,
+            isTriggered: true,
+          ));
         }
 
-        // Check 6: Very Long URL (> 100 chars)
         if (targetUrlStr.length > 100) {
           score += 15;
-          indicators.add(
-            ThreatIndicator(
-              title: 'Excessively Long URL (${targetUrlStr.length} chars)',
-              description: 'Unusually long URLs are often used to obscure suspicious subdomains or tracking tokens.',
-              severity: IndicatorSeverity.medium,
-              isTriggered: true,
-            ),
-          );
+          final desc = 'Unusually long URL (${targetUrlStr.length} chars).';
+          whyReasons.add(desc);
+          indicators.add(ThreatIndicator(
+            title: 'Excessively Long URL (${targetUrlStr.length} chars)',
+            description: desc,
+            severity: IndicatorSeverity.medium,
+            isTriggered: true,
+          ));
         }
 
-        // Check 7: Suspicious Top-Level Domain (TLD)
         final hostParts = host.split('.');
         if (hostParts.length >= 2) {
           final tld = hostParts.last;
           if (_suspiciousTlds.contains(tld)) {
             score += 35;
-            indicators.add(
-              ThreatIndicator(
-                title: 'High-Risk / Free TLD (.$tld)',
-                description: 'The .$tld domain extension has a high statistical prevalence of phishing abuse.',
-                severity: IndicatorSeverity.high,
-                isTriggered: true,
-              ),
-            );
+            final desc = 'Uses high-abuse TLD (.$tld).';
+            whyReasons.add(desc);
+            indicators.add(ThreatIndicator(
+              title: 'High-Risk / Free TLD (.$tld)',
+              description: desc,
+              severity: IndicatorSeverity.high,
+              isTriggered: true,
+            ));
           }
         }
 
-        // Check 8: Registrable-domain Brand Typosquatting (Levenshtein <= 2 + Homoglyphs)
         if (!_isAllowlistedHost(host) && !_ipv4Regex.hasMatch(host)) {
           final sld = registrable.split('.').first;
           final normalizedSld = normalizeHomoglyphs(sld);
@@ -335,10 +435,8 @@ class PhishingDetectorService {
             bool isImpersonation = false;
             for (final legit in legits) {
               final legitSld = legit.split('.').first.toLowerCase();
-              final dist = levenshteinDistance(normalizedSld, legitSld);
-              if (dist <= 2 ||
-                  normalizedSld.contains(brandClean) ||
-                  normalizedSld.contains(legitSld)) {
+              if (_matchesBrandToken(normalizedSld, legitSld) ||
+                  _matchesBrandToken(normalizedSld, brandClean)) {
                 isImpersonation = true;
                 break;
               }
@@ -347,118 +445,124 @@ class PhishingDetectorService {
             if (isImpersonation) {
               matchedBrand = brand;
               score += 45;
-              indicators.add(
-                ThreatIndicator(
-                  title: 'Brand Impersonation ($brand)',
-                  description:
-                      'Registrable domain "$registrable" mimics $brand but does not belong to official domains (${legits.join(", ")}).',
-                  severity: IndicatorSeverity.critical,
-                  isTriggered: true,
-                ),
-              );
+              final desc = 'Registrable domain "$registrable" mimics $brand (official: ${legits.join(", ")}).';
+              whyReasons.add(desc);
+              indicators.add(ThreatIndicator(
+                title: 'Brand Impersonation ($brand)',
+                description: desc,
+                severity: IndicatorSeverity.critical,
+                isTriggered: true,
+              ));
               break;
             }
           }
         }
 
-        // Check 9: Excessive Subdomains (Tunneling)
         if (hostParts.length > 3 && !_ipv4Regex.hasMatch(host)) {
           score += 20;
-          indicators.add(
-            ThreatIndicator(
-              title: 'Excessive Subdomain Depth',
-              description: 'Domain contains ${hostParts.length - 2} subdomain levels, typical in phishing hiding tactics.',
-              severity: IndicatorSeverity.medium,
-              isTriggered: true,
-            ),
-          );
+          final desc = 'Domain has ${hostParts.length - 2} subdomain levels.';
+          whyReasons.add(desc);
+          indicators.add(ThreatIndicator(
+            title: 'Excessive Subdomain Depth',
+            description: desc,
+            severity: IndicatorSeverity.medium,
+            isTriggered: true,
+          ));
         }
 
-        // Check 10: Excessive Hyphens in domain
         final hyphenCount = '-'.allMatches(host).length;
         if (hyphenCount >= 2) {
           score += 15;
-          indicators.add(
-            ThreatIndicator(
-              title: 'Excessive Domain Hyphens',
-              description: 'Domain contains multiple hyphens ($hyphenCount) to construct convincing fake names.',
-              severity: IndicatorSeverity.medium,
-              isTriggered: true,
-            ),
-          );
+          final desc = 'Domain contains $hyphenCount hyphens.';
+          whyReasons.add(desc);
+          indicators.add(ThreatIndicator(
+            title: 'Excessive Domain Hyphens',
+            description: desc,
+            severity: IndicatorSeverity.medium,
+            isTriggered: true,
+          ));
         }
 
-        // Check 11: Suspicious query redirect parameters
         final q = uri.query.toLowerCase();
         if (q.contains('redirect=') || q.contains('url=') || q.contains('return=')) {
           score += 15;
-          indicators.add(
-            const ThreatIndicator(
-              title: 'Open Redirect Query Parameter',
-              description: 'URL contains redirect parameters that may bounce user to an untrusted landing page.',
-              severity: IndicatorSeverity.low,
-              isTriggered: true,
-            ),
-          );
+          const desc = 'Contains open-redirect query parameter.';
+          whyReasons.add(desc);
+          indicators.add(const ThreatIndicator(
+            title: 'Open Redirect Query Parameter',
+            description: desc,
+            severity: IndicatorSeverity.low,
+            isTriggered: true,
+          ));
         }
       }
-    } else if (foundKeywords.isNotEmpty) {
-      score += 20;
-      indicators.add(
-        const ThreatIndicator(
-          title: 'Suspicious Urgent Demands',
-          description: 'Message creates artificial urgency without a verifiable digital signature.',
-          severity: IndicatorSeverity.medium,
-          isTriggered: true,
-        ),
-      );
     }
 
     score = score.clamp(0, 100);
 
-    final riskLevel = whenScore(score);
-    final recommendations = _generateRecommendations(riskLevel, matchedBrand, isDirectUrl);
+    // 4-state verdict: never over-promise "Safe"
+    final PhishingRiskLevel riskLevel;
+    final double confidence;
+
+    if (score >= 65) {
+      riskLevel = PhishingRiskLevel.dangerous;
+      confidence = (0.75 + (score - 65) / 140).clamp(0.75, 0.99);
+    } else if (score >= 30) {
+      riskLevel = PhishingRiskLevel.suspicious;
+      confidence = (0.55 + (score - 30) / 140).clamp(0.55, 0.80);
+    } else if (targetUrlStr == null && input.length < 20 && foundKeywords.isEmpty) {
+      riskLevel = PhishingRiskLevel.unknown;
+      confidence = 0.25;
+      whyReasons.add('Text is too short and contains no URL or known cues (not enough information).');
+    } else {
+      riskLevel = PhishingRiskLevel.lowRisk;
+      confidence = targetUrlStr != null ? 0.70 : 0.60;
+      if (whyReasons.isEmpty) {
+        whyReasons.add('No known phishing/smishing indicators found (not a guarantee).');
+      }
+    }
+
+    final recommendations = _generateRecommendations(riskLevel, matchedBrand);
 
     return PhishingAnalysisResult(
       input: input,
       isUrl: isDirectUrl || targetUrlStr != null,
       extractedUrls: extractedUrls,
       riskScore: score,
+      confidence: confidence,
       riskLevel: riskLevel,
       indicators: indicators,
-      detectedKeywords: foundKeywords,
+      detectedKeywords: foundKeywords.toSet().toList(),
+      whyReasons: whyReasons,
       impersonatedBrand: matchedBrand,
       recommendations: recommendations,
     );
   }
 
-  PhishingRiskLevel whenScore(int score) {
-    if (score >= 65) return PhishingRiskLevel.dangerous;
-    if (score >= 30) return PhishingRiskLevel.suspicious;
-    return PhishingRiskLevel.safe;
-  }
-
-  List<String> _generateRecommendations(
-      PhishingRiskLevel level, String? brand, bool isUrl) {
-    if (level == PhishingRiskLevel.dangerous) {
-      final list = <String>[
-        'DO NOT click this link or enter passwords, CNIC numbers, or PINs.',
-      ];
-      if (brand != null) {
-        list.add('This is NOT an authorized $brand portal. Access $brand only through their official mobile app or verified website.');
-      }
-      list.add('Block and report the sender number or email immediately.');
-      return list;
-    } else if (level == PhishingRiskLevel.suspicious) {
-      return [
-        'Exercise caution. Verify the domain carefully before providing any personal credentials.',
-        'If claiming to be your bank or service provider, contact them via their official helpline directly.',
-      ];
-    } else {
-      return [
-        'No known phishing heuristics triggered.',
-        'Always ensure the lock icon (SSL/TLS) is active when entering sensitive information.',
-      ];
+  List<String> _generateRecommendations(PhishingRiskLevel level, String? brand) {
+    switch (level) {
+      case PhishingRiskLevel.dangerous:
+        return [
+          'DO NOT click this link, reply with OTP/PIN/CNIC, or transfer money.',
+          if (brand != null)
+            'This is NOT an official $brand domain. Use only the official $brand app.',
+          'Block and report the sender immediately.',
+        ];
+      case PhishingRiskLevel.suspicious:
+        return [
+          'Exercise caution. Verify via the official app or helpline before taking any action.',
+          'Never share OTPs, PINs, or CNIC details over SMS or unverified links.',
+        ];
+      case PhishingRiskLevel.lowRisk:
+        return [
+          'No known indicators found — this is NOT a guarantee of safety.',
+          'Still verify the sender and never share OTPs or PINs.',
+        ];
+      case PhishingRiskLevel.unknown:
+        return [
+          'Not enough information to classify reliably.',
+          'Paste the full SMS or complete URL, or run Deep Scan with AI if needed.',
+        ];
     }
   }
 }

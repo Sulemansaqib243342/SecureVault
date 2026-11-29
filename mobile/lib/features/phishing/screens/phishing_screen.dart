@@ -33,9 +33,75 @@ class _PhishingScreenState extends State<PhishingScreen> {
         return AppColors.danger;
       case PhishingRiskLevel.suspicious:
         return AppColors.warning;
-      case PhishingRiskLevel.safe:
+      case PhishingRiskLevel.lowRisk:
         return AppColors.safe;
+      case PhishingRiskLevel.unknown:
+        return AppColors.textSecondary;
     }
+  }
+
+  Future<void> _handleDeepScan(BuildContext context, PhishingProvider provider) async {
+    final hasConsent = await provider.hasDeepScanConsent();
+    if (!context.mounted) return;
+
+    if (!hasConsent) {
+      final redactedPreview = PhishingProvider.redactSensitiveDigits(provider.inputText);
+      final approved = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          title: const Text(
+            'Cloud Deep Scan Consent',
+            style: TextStyle(color: AppColors.textPrimary, fontSize: 16),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Deep Scan sends the message and extracted URLs to the SecureVault backend for redirect expansion, Safe Browsing, domain-age lookup, and optional AI review.\n\nCNICs, phone numbers, and OTP/PIN codes are redacted on-device before upload:',
+                  style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppColors.background,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: AppColors.cardBorder),
+                  ),
+                  child: Text(
+                    redactedPreview,
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 11,
+                      fontFamily: 'monospace',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary),
+              child: const Text('Agree & Scan', style: TextStyle(color: Colors.black)),
+            ),
+          ],
+        ),
+      );
+      if (approved != true) return;
+      await provider.setDeepScanConsent(true);
+    }
+
+    await provider.deepScanWithCloud();
   }
 
   Future<bool?> _confirmSmsPermissionDialog(BuildContext context) {
@@ -216,7 +282,7 @@ class _PhishingScreenState extends State<PhishingScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: const [
                             Text(
-                              'Auto-Scan Incoming SMS (On-Device)',
+                              'Auto-Scan Incoming SMS (Foreground Only)',
                               style: TextStyle(
                                 color: AppColors.textPrimary,
                                 fontWeight: FontWeight.w600,
@@ -224,7 +290,7 @@ class _PhishingScreenState extends State<PhishingScreen> {
                               ),
                             ),
                             Text(
-                              'Optional RECEIVE_SMS flow; messages never leave your phone.',
+                              'Optional RECEIVE_SMS flow; active only while app is open. Analyzed 100% on-device.',
                               style: TextStyle(color: AppColors.textSecondary, fontSize: 11.5),
                             ),
                           ],
@@ -295,6 +361,42 @@ class _PhishingScreenState extends State<PhishingScreen> {
                 if (result != null) ...[
                   // 1. Overall Score & Status Card
                   _buildThreatStatusCard(result),
+
+                  const SizedBox(height: 12),
+
+                  // 1b. Optional Cloud Deep Scan Button
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: provider.isDeepScanning
+                          ? null
+                          : () => _handleDeepScan(context, provider),
+                      icon: provider.isDeepScanning
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.cloud_sync_outlined, size: 18),
+                      label: Text(
+                        provider.isDeepScanning
+                            ? 'Running Cloud Deep Scan...'
+                            : 'Deep Scan with AI (Redacted)',
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.primary,
+                        side: const BorderSide(color: AppColors.primary),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                    ),
+                  ),
+                  if (provider.deepScanError != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      provider.deepScanError!,
+                      style: const TextStyle(color: AppColors.warning, fontSize: 11),
+                    ),
+                  ],
 
                   const SizedBox(height: 16),
 
@@ -369,9 +471,21 @@ class _PhishingScreenState extends State<PhishingScreen> {
   Widget _buildThreatStatusCard(PhishingAnalysisResult result) {
     final color = _getRiskColor(result.riskLevel);
     final statusText = switch (result.riskLevel) {
-      PhishingRiskLevel.dangerous => 'CRITICAL THREAT / PHISHING',
+      PhishingRiskLevel.dangerous => 'DANGEROUS / LIKELY PHISHING',
       PhishingRiskLevel.suspicious => 'SUSPICIOUS LINK / SMS',
-      PhishingRiskLevel.safe => 'SAFE / LEGITIMATE',
+      PhishingRiskLevel.lowRisk => 'LOW RISK (NOT A GUARANTEE)',
+      PhishingRiskLevel.unknown => 'UNKNOWN (NOT ENOUGH INFO)',
+    };
+
+    final subtitleText = switch (result.riskLevel) {
+      PhishingRiskLevel.dangerous =>
+        'High probability of malicious credential phishing or smishing scam.',
+      PhishingRiskLevel.suspicious =>
+        'Multiple suspicious cues detected. Proceed with extreme caution.',
+      PhishingRiskLevel.lowRisk =>
+        'Low risk (no indicators found – not a guarantee). Always verify sender.',
+      PhishingRiskLevel.unknown =>
+        'Unknown (not enough information). Consider running Deep Scan with AI if unsure.',
     };
 
     return Container(
@@ -443,17 +557,34 @@ class _PhishingScreenState extends State<PhishingScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  result.riskLevel == PhishingRiskLevel.dangerous
-                      ? 'High probability of malicious credential phishing or smishing scam.'
-                      : (result.riskLevel == PhishingRiskLevel.suspicious
-                          ? 'Multiple suspicious cues detected. Proceed with extreme caution.'
-                          : 'No deceptive attributes detected. Verified structure.'),
+                  subtitleText,
                   style: const TextStyle(
                     color: AppColors.textSecondary,
                     fontSize: 12,
                     height: 1.3,
                   ),
                 ),
+                const SizedBox(height: 6),
+                Text(
+                  'Confidence: ${(result.confidence * 100).round()}%'
+                  '${result.mlProbability != null ? ' • ML Score: ${(result.mlProbability! * 100).round()}%' : ''}',
+                  style: const TextStyle(
+                    color: AppColors.textHint,
+                    fontSize: 11,
+                  ),
+                ),
+                if (result.whyReasons.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  ...result.whyReasons.take(3).map(
+                        (reason) => Text(
+                          '• $reason',
+                          style: const TextStyle(
+                            color: AppColors.textSecondary,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ),
+                ],
               ],
             ),
           ),
@@ -494,12 +625,30 @@ class _PhishingScreenState extends State<PhishingScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      ind.title,
-                      style: TextStyle(
-                        color: isTriggered ? AppColors.textPrimary : AppColors.textSecondary,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 13,
+                    Expanded(
+                      child: Text(
+                        ind.title,
+                        style: TextStyle(
+                          color: isTriggered ? AppColors.textPrimary : AppColors.textSecondary,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      margin: const EdgeInsets.only(right: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceLight,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        ind.source.toUpperCase(),
+                        style: const TextStyle(
+                          color: AppColors.textHint,
+                          fontSize: 9,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
                     if (isTriggered)

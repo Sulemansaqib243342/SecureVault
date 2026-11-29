@@ -5,6 +5,8 @@ import 'package:cryptography/dart.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:secure_vault/core/crypto/vault_crypto.dart';
 import 'package:secure_vault/features/vault/models/vault_item.dart';
+import 'package:secure_vault/features/vault/providers/vault_provider.dart';
+import 'package:secure_vault/features/vault/services/vault_backup_service.dart';
 
 void main() {
   test('AES-256-GCM and Argon2id test', () async {
@@ -111,5 +113,129 @@ void main() {
     expect(decrypted.title, 'Meezan Bank');
     expect(decrypted.type, VaultItemType.login);
     expect(decrypted.decryptedData?.password, 'BankPassword!99');
+  });
+
+  test('Legacy vault migration preserves IDs and handles missing v1 title', () async {
+    final oldKey = SecretKey(List<int>.filled(32, 3));
+    final newKey = SecretKey(List<int>.filled(32, 8));
+
+    // Legacy item 1: has title inside encrypted payload
+    final item1 = await VaultItem.createEncrypted(
+      title: 'Old Gmail',
+      type: VaultItemType.login,
+      data: const DecryptedVaultData(username: 'u1', password: 'p1'),
+      secretKey: oldKey,
+    );
+
+    // Legacy item 2: simulates v1->v2 DB migration where payload has no title
+    final rawPayload = await VaultCrypto.encrypt(
+      plaintext: '{"username":"u2","password":"p2"}',
+      secretKey: oldKey,
+    );
+    final item2 = VaultItem(
+      id: 'legacy-fixed-id-002',
+      encryptedData: rawPayload.ciphertext,
+      iv: rawPayload.iv,
+      authTag: rawPayload.authTag,
+      version: 2,
+      clientUpdatedAt: 1700000000000,
+    );
+
+    final migrated = await VaultProvider.migrateLegacyItems(
+      items: [item1, item2],
+      oldKey: oldKey,
+      newKey: newKey,
+    );
+
+    expect(migrated, isNotNull);
+    expect(migrated!.length, 2);
+    expect(migrated[0].id, item1.id);
+    expect(migrated[0].version, item1.version + 1);
+    expect(migrated[0].isSynced, isFalse);
+    expect(migrated[1].id, 'legacy-fixed-id-002');
+    expect(migrated[1].version, 3);
+
+    final dec1 = await migrated[0].decryptWithKey(newKey);
+    final dec2 = await migrated[1].decryptWithKey(newKey);
+    expect(dec1.title, 'Old Gmail');
+    expect(dec1.decryptedData?.password, 'p1');
+    expect(dec2.title, 'Legacy Item (Tap to Rename)');
+    expect(dec2.decryptedData?.password, 'p2');
+  });
+
+  test('Legacy vault migration aborts cleanly on decryption failure', () async {
+    final oldKey = SecretKey(List<int>.filled(32, 3));
+    final newKey = SecretKey(List<int>.filled(32, 8));
+
+    final goodItem = await VaultItem.createEncrypted(
+      title: 'Good Item',
+      type: VaultItemType.login,
+      data: const DecryptedVaultData(username: 'u1', password: 'p1'),
+      secretKey: oldKey,
+    );
+
+    final badItem = VaultItem(
+      id: 'corrupt-id-999',
+      encryptedData: base64Encode([1, 2, 3, 4]),
+      iv: base64Encode(List<int>.filled(12, 1)),
+      authTag: base64Encode(List<int>.filled(16, 2)),
+      version: 1,
+      clientUpdatedAt: 1700000000000,
+    );
+
+    final migrated = await VaultProvider.migrateLegacyItems(
+      items: [goodItem, badItem],
+      oldKey: oldKey,
+      newKey: newKey,
+    );
+
+    expect(migrated, isNull);
+  });
+
+  test('Encrypted export/import round-trips with Argon2id + AES-256-GCM and rejects tampering', () async {
+    final vaultKey = SecretKey(List<int>.filled(32, 9));
+    final rawItem = await VaultItem.createEncrypted(
+      title: 'GitHub',
+      type: VaultItemType.login,
+      data: const DecryptedVaultData(username: 'dev', password: 'BackupTestPassword!99'),
+      secretKey: vaultKey,
+    );
+    final decryptedItem = await rawItem.decryptWithKey(vaultKey);
+
+    final backupJson = await VaultBackupService.exportBackup(
+      items: [decryptedItem],
+      backupPassword: 'ExportPassphrase#2026',
+    );
+
+    final imported = await VaultBackupService.decryptBackup(
+      backupJson: backupJson,
+      backupPassword: 'ExportPassphrase#2026',
+    );
+    expect(imported.length, 1);
+    expect(imported.first.title, 'GitHub');
+    expect(imported.first.data.username, 'dev');
+    expect(imported.first.data.password, 'BackupTestPassword!99');
+
+    // Wrong password fails
+    await expectLater(
+      () => VaultBackupService.decryptBackup(
+        backupJson: backupJson,
+        backupPassword: 'WrongPassphrase#2026',
+      ),
+      throwsException,
+    );
+
+    // Tampered integrity check fails
+    final tampered = backupJson.replaceFirst('argon2id', 'argon2id').replaceFirst(
+          '"integritySha256":"',
+          '"integritySha256":"0000',
+        );
+    await expectLater(
+      () => VaultBackupService.decryptBackup(
+        backupJson: tampered,
+        backupPassword: 'ExportPassphrase#2026',
+      ),
+      throwsFormatException,
+    );
   });
 }

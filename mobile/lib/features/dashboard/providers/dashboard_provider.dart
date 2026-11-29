@@ -4,7 +4,9 @@
 // Breach providers, and Android FLAG_SECURE status.
 // ============================================
 
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../../breach/providers/breach_provider.dart';
 import '../../permissions/providers/permission_provider.dart';
 import '../../permissions/services/permission_auditor_service.dart';
@@ -14,12 +16,41 @@ import '../../wifi/providers/wifi_provider.dart';
 import '../models/security_score_breakdown.dart';
 
 class DashboardProvider extends ChangeNotifier {
-  SecurityScoreBreakdown? _breakdown;
+  final FlutterSecureStorage _storage;
+  static const String _auditKey = 'sv_last_dashboard_audit';
+
+  DashboardProvider({FlutterSecureStorage? storage})
+      : _storage = storage ?? const FlutterSecureStorage() {
+    _loadPersistedAudit();
+  }
+
+  SecurityScoreBreakdown _breakdown = SecurityScoreBreakdown.zero();
+  bool _hasAudited = false;
   bool _isAuditing = false;
   bool _flagSecureActive = false;
 
-  SecurityScoreBreakdown? get breakdown => _breakdown;
+  SecurityScoreBreakdown get breakdown => _breakdown;
+  bool get hasAudited => _hasAudited;
   bool get isAuditing => _isAuditing;
+
+  Future<void> _loadPersistedAudit() async {
+    try {
+      final raw = await _storage.read(key: _auditKey);
+      if (raw != null && raw.isNotEmpty) {
+        _breakdown = SecurityScoreBreakdown.fromMap(
+          jsonDecode(raw) as Map<String, dynamic>,
+        );
+        _hasAudited = true;
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persistAudit() async {
+    try {
+      await _storage.write(key: _auditKey, value: jsonEncode(_breakdown.toMap()));
+    } catch (_) {}
+  }
 
   Future<void> _refreshFlagSecure() async {
     _flagSecureActive = await PermissionAuditorService().isFlagSecureActive();
@@ -51,7 +82,9 @@ class DashboardProvider extends ChangeNotifier {
       isCaptivePortal: activeWifi?.isCaptivePortal ?? false,
       isDnsSuspicious:
           activeWifi?.riskFactors.any((r) => r.contains('DNS')) ?? false,
-      isEvilTwinDetected: wifiProvider.evilTwinResult.detected,
+      isEvilTwinDetected: wifiProvider.evilTwinResult.detected ||
+          wifiProvider.pinCheckResult.unknownBssidDetected ||
+          wifiProvider.downgradeResult.downgraded,
       isTlsAnomalyDetected: wifiProvider.tlsAnomalyDetected,
       isPhishingBlocklistLoaded: phishingProvider?.isBlocklistLoaded ?? false,
       isSmsScannerEnabled: phishingProvider?.smsScanEnabled ?? false,
@@ -83,6 +116,7 @@ class DashboardProvider extends ChangeNotifier {
         await breachProvider.auditVault(vaultProvider);
       }
 
+      _hasAudited = true;
       recalculate(
         vaultProvider: vaultProvider,
         permissionProvider: permissionProvider,
@@ -90,6 +124,7 @@ class DashboardProvider extends ChangeNotifier {
         breachProvider: breachProvider,
         phishingProvider: phishingProvider,
       );
+      await _persistAudit();
     } finally {
       _isAuditing = false;
       notifyListeners();

@@ -39,16 +39,16 @@ SecureVault follows a four-tier architecture:
 ## 5. Module Descriptions
 1. **Zero-Knowledge Password Vault:** Supports Login, Payment Card (with `MM/YY`, 16-digit card, and CVV validation), and Secure Note items; auto-locks on background (`WidgetsBindingObserver`) and clears clipboard on lock; supports native Android `AutofillService`.
 2. **Breach, Reuse & Weakness Checker:** Uses HaveIBeenPwned $k$-Anonymity (5-char SHA-1 prefix + `Add-Padding: true`), in-memory SHA-256 reuse detection, and `PasswordStrengthMeter` weakness scoring.
-3. **Phishing & Smishing Detector:** Combines registrable-domain (`eTLD+1`) parsing, homoglyph normalization, Levenshtein distance (`<= 2`) against brand domains with an official allowlist, URL shortener/length checks, locally cached OpenPhish feed, and optional opt-in `RECEIVE_SMS` on-device scanning.
-4. **App Permission Auditor:** Evaluates installed packages using externalized weights (`assets/config/permission_weights.json`) and an exact package-name + Play Store/signing-certificate allowlist.
-5. **Wi-Fi Security Scanner:** Reports IPv4 gateway/DNS, `[WPS]` flags, Evil-Twin *indications* (conflicting security across BSSIDs), Gateway/DNS change alerts (keyed by `SHA-256(SSID)`), and standard `SecureSocket` HTTPS certificate sanity checks.
+3. **Phishing & Smishing Detector:** Layered architecture combining deterministic rules (registrable-domain `eTLD+1`, token-boundary brand matching, homoglyph + length-aware Levenshtein, Roman Urdu/Urdu/English smishing patterns, OpenPhish feed), pure-Dart on-device ML (`MlClassifier` TF-IDF + Logistic Regression), and optional opt-in cloud Deep Scan (`POST /api/v1/analyze` with on-device digit redaction and SSRF-guarded redirect expansion). `RECEIVE_SMS` is opt-in and foreground-only.
+4. **App Permission Auditor:** Evaluates installed packages using externalized weights (`assets/config/permission_weights.json`), granted-vs-requested state (`REQUESTED_PERMISSION_GRANTED`), red-flag signals (sideloading, Accessibility, Notification Listener, Device Admin, Overlay, hidden launcher), and a remote/cached `TrustedApp` registry (`packageName` + `certSha256`).
+5. **Wi-Fi Security Scanner:** Reports IPv4 gateway/DNS, band (`2.4/5/6 GHz`), WPS, VPN/Private DNS posture, TOFU trusted-network pinning (salted SSID hash + BSSIDs), security downgrade alerts, DoH vs system DNS integrity (`/16` CDN tolerance), HTTPS canary verification, suspicious SSID checks, local hashed history, and a 0–100 Trust Score (documented in [WIFI_RISK_MODEL.md](WIFI_RISK_MODEL.md)). All findings are labeled as **indications, not proof**.
 6. **Aggregated Security Score (0–100):** Computes a real-signal score across 5 pillars documented in `docs/SECURITY_SCORE.md`.
 
 ## 6. Security Design & Threat Model
 All STRIDE threats—including remediated audit findings (unauthenticated admin routes, fake Google Auth, plaintext metadata leakage, and unthrottled/PII telemetry)—are documented in [THREAT_MODEL_STRIDE.md](THREAT_MODEL_STRIDE.md).
 
 ## 7. Testing & Verification
-Automated unit tests (`flutter test`: 25/25 passing), static analysis (`flutter analyze`: 0 issues), backend security tests (`node test-api.js`: 12/12 passing), admin build/lint (`oxlint` + `vite build`), and R8-minified release APK packaging (`54.4 MB`) are detailed in [TEST_CASES.md](TEST_CASES.md).
+Automated unit tests (`flutter test`: 45/45 passing), static analysis (`flutter analyze`: 0 issues), backend security tests (`node test-deepscan.js`: 6/6 passing; `node test-api.js`: 14/14 passing), admin build/lint (`oxlint` 0 errors + `vite build` in 763ms), and R8-minified release APK packaging (`54.8 MB`) are detailed in [TEST_CASES.md](TEST_CASES.md).
 
 ## 8. Limitations & Future Work
 Key limitations and planned enhancements (`BiometricPrompt.CryptoObject` binding, SQLCipher evaluation, Play Store `RECEIVE_SMS` compliance, certificate pinning) are honestly documented in [FUTURE_WORK.md](FUTURE_WORK.md).

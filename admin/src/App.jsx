@@ -41,6 +41,11 @@ export default function App() {
   const [timeSeries, setTimeSeries] = useState([]);
   const [threats, setThreats] = useState([]);
   const [users, setUsers] = useState([]);
+  const [trustedApps, setTrustedApps] = useState([]);
+  const [newTrustedPkg, setNewTrustedPkg] = useState('');
+  const [newTrustedName, setNewTrustedName] = useState('');
+  const [newTrustedCert, setNewTrustedCert] = useState('');
+  const [newTrustedCat, setNewTrustedCat] = useState('banking');
   const [loading, setLoading] = useState(false);
   const [filterCategory, setFilterCategory] = useState('ALL');
   const [showLoginModal, setShowLoginModal] = useState(false);
@@ -70,11 +75,12 @@ export default function App() {
     setLoading(true);
     try {
       const headers = { Authorization: `Bearer ${token}` };
-      const [resStats, resSeries, resList, resUsers] = await Promise.all([
+      const [resStats, resSeries, resList, resUsers, resTrusted] = await Promise.all([
         fetch(`${API_BASE}/admin/stats/overview`, { headers }),
         fetch(`${API_BASE}/admin/stats/threats`, { headers }),
         fetch(`${API_BASE}/threats?limit=50`, { headers }),
         fetch(`${API_BASE}/admin/users`, { headers }),
+        fetch(`${API_BASE}/trusted-apps`),
       ]);
 
       if ([resStats, resSeries, resList, resUsers].some((r) => r.status === 401)) {
@@ -97,6 +103,10 @@ export default function App() {
       if (resUsers.ok) {
         const json = await resUsers.json();
         setUsers(json.data || []);
+      }
+      if (resTrusted.ok) {
+        const json = await resTrusted.json();
+        setTrustedApps(json.data || []);
       }
     } catch (e) {
       console.warn('API fetch error:', e);
@@ -131,6 +141,55 @@ export default function App() {
       }
     } catch {
       setLoginError(`Cannot connect to backend at ${API_BASE}`);
+    }
+  }
+
+  async function handleAddTrustedApp(e) {
+    e.preventDefault();
+    if (!token) return;
+    try {
+      const res = await fetch(`${API_BASE}/admin/trusted-apps`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          packageName: newTrustedPkg.trim(),
+          displayName: newTrustedName.trim(),
+          certSha256: [newTrustedCert.trim().toLowerCase()],
+          category: newTrustedCat,
+        }),
+      });
+      if (res.status === 401) {
+        handleLogout();
+        return;
+      }
+      if (res.ok) {
+        setNewTrustedPkg('');
+        setNewTrustedName('');
+        setNewTrustedCert('');
+        fetchData();
+      }
+    } catch (err) {
+      console.warn('Trusted app add error:', err);
+    }
+  }
+
+  async function handleDeleteTrustedApp(pkg) {
+    if (!token) return;
+    try {
+      const res = await fetch(`${API_BASE}/admin/trusted-apps/${encodeURIComponent(pkg)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.status === 401) {
+        handleLogout();
+        return;
+      }
+      if (res.ok) fetchData();
+    } catch (err) {
+      console.warn('Trusted app delete error:', err);
     }
   }
 
@@ -1439,6 +1498,104 @@ export default function App() {
                                 {u.accountStatus || 'ACTIVE'}
                               </span>
                             </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Remote TrustedApp Registry (Package + Signing Certificate SHA-256) */}
+              <div style={{ background: '#0D1322', border: '1px solid #151F33', borderRadius: '14px', padding: '22px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+                  <div>
+                    <h3 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF' }}>TrustedApp Signing-Certificate Registry</h3>
+                    <p style={{ fontSize: '12px', color: '#94A3B8', marginTop: '2px' }}>
+                      Verified package + SHA-256 signing certificate allowlist served via ETag-cached <code>GET /api/v1/trusted-apps</code>.
+                    </p>
+                  </div>
+                  <span style={{ fontSize: '12px', color: '#38BDF8' }}>{trustedApps.length} Entry(s)</span>
+                </div>
+
+                {token && (
+                  <form onSubmit={handleAddTrustedApp} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px', marginBottom: '16px' }}>
+                    <input
+                      placeholder="Package (e.g. com.example.app)"
+                      value={newTrustedPkg}
+                      onChange={(e) => setNewTrustedPkg(e.target.value)}
+                      required
+                      style={{ padding: '8px 10px', background: '#090D17', border: '1px solid #1C2740', borderRadius: '6px', color: '#F8FAFC', fontSize: '12px' }}
+                    />
+                    <input
+                      placeholder="Display Name"
+                      value={newTrustedName}
+                      onChange={(e) => setNewTrustedName(e.target.value)}
+                      required
+                      style={{ padding: '8px 10px', background: '#090D17', border: '1px solid #1C2740', borderRadius: '6px', color: '#F8FAFC', fontSize: '12px' }}
+                    />
+                    <input
+                      placeholder="64-char Signing Cert SHA-256"
+                      value={newTrustedCert}
+                      onChange={(e) => setNewTrustedCert(e.target.value)}
+                      required
+                      style={{ padding: '8px 10px', background: '#090D17', border: '1px solid #1C2740', borderRadius: '6px', color: '#F8FAFC', fontSize: '12px' }}
+                    />
+                    <select
+                      value={newTrustedCat}
+                      onChange={(e) => setNewTrustedCat(e.target.value)}
+                      style={{ padding: '8px 10px', background: '#090D17', border: '1px solid #1C2740', borderRadius: '6px', color: '#F8FAFC', fontSize: '12px' }}
+                    >
+                      <option value="banking">banking</option>
+                      <option value="mobility">mobility</option>
+                      <option value="messaging">messaging</option>
+                      <option value="productivity">productivity</option>
+                      <option value="utility">utility</option>
+                      <option value="other">other</option>
+                    </select>
+                    <button type="submit" style={{ padding: '8px 14px', background: '#00D4AA', color: '#070B13', border: 'none', borderRadius: '6px', fontWeight: 700, fontSize: '12px' }}>
+                      Add / Update
+                    </button>
+                  </form>
+                )}
+
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
+                    <thead>
+                      <tr style={{ color: '#64748B', borderBottom: '1px solid #141C2E', textAlign: 'left', fontSize: '11px' }}>
+                        <th style={{ padding: '10px 12px' }}>DISPLAY NAME</th>
+                        <th style={{ padding: '10px 12px' }}>PACKAGE</th>
+                        <th style={{ padding: '10px 12px' }}>CATEGORY</th>
+                        <th style={{ padding: '10px 12px' }}>CERT SHA-256</th>
+                        {token && <th style={{ padding: '10px 12px', textAlign: 'right' }}>ACTION</th>}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {trustedApps.length === 0 ? (
+                        <tr>
+                          <td colSpan={token ? 5 : 4} style={{ padding: '16px', textAlign: 'center', color: '#64748B' }}>
+                            No verified TrustedApp entries registered yet.
+                          </td>
+                        </tr>
+                      ) : (
+                        trustedApps.map((t) => (
+                          <tr key={t.packageName} style={{ borderBottom: '1px solid #141C2E' }}>
+                            <td style={{ padding: '10px 12px', color: '#F8FAFC', fontWeight: 600 }}>{t.displayName}</td>
+                            <td style={{ padding: '10px 12px', color: '#38BDF8', fontFamily: 'monospace' }}>{t.packageName}</td>
+                            <td style={{ padding: '10px 12px', color: '#94A3B8' }}>{t.category}</td>
+                            <td style={{ padding: '10px 12px', color: '#94A3B8', fontFamily: 'monospace' }}>
+                              {(t.certSha256 && t.certSha256[0]) ? `${t.certSha256[0].slice(0, 16)}...` : '—'}
+                            </td>
+                            {token && (
+                              <td style={{ padding: '10px 12px', textAlign: 'right' }}>
+                                <button
+                                  onClick={() => handleDeleteTrustedApp(t.packageName)}
+                                  style={{ background: 'rgba(244, 63, 94, 0.15)', color: '#F43F5E', border: '1px solid rgba(244, 63, 94, 0.4)', padding: '4px 10px', borderRadius: '6px', fontSize: '11px' }}
+                                >
+                                  Remove
+                                </button>
+                              </td>
+                            )}
                           </tr>
                         ))
                       )}

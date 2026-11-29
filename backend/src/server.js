@@ -10,6 +10,8 @@ const authRoutes = require('./routes/authRoutes');
 const vaultRoutes = require('./routes/vaultRoutes');
 const threatRoutes = require('./routes/threatRoutes');
 const adminRoutes = require('./routes/adminRoutes');
+const trustedAppRoutes = require('./routes/trustedAppRoutes');
+const analyzeRoutes = require('./routes/analyzeRoutes');
 
 /**
  * Validate critical security environment variables at startup.
@@ -19,6 +21,7 @@ const adminRoutes = require('./routes/adminRoutes');
 function validateSecurityEnv() {
   const accessSecret = process.env.JWT_ACCESS_SECRET;
   const refreshSecret = process.env.JWT_REFRESH_SECRET;
+  const adminSecret = process.env.JWT_ADMIN_SECRET;
   const adminEmail = process.env.ADMIN_EMAIL;
   const adminPasswordHash = process.env.ADMIN_PASSWORD_HASH;
 
@@ -30,8 +33,14 @@ function validateSecurityEnv() {
   if (!refreshSecret || refreshSecret.length < 32) {
     errors.push('JWT_REFRESH_SECRET must be set and at least 32 characters long.');
   }
+  if (!adminSecret || adminSecret.length < 32) {
+    errors.push('JWT_ADMIN_SECRET must be set and at least 32 characters long.');
+  }
   if (accessSecret && refreshSecret && accessSecret === refreshSecret) {
     errors.push('JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be different.');
+  }
+  if (adminSecret && (adminSecret === accessSecret || adminSecret === refreshSecret)) {
+    errors.push('JWT_ADMIN_SECRET must be distinct from JWT_ACCESS_SECRET and JWT_REFRESH_SECRET.');
   }
   if (!adminEmail || !adminEmail.trim()) {
     errors.push('ADMIN_EMAIL must be set in .env.');
@@ -53,6 +62,19 @@ validateSecurityEnv();
 connectDB();
 
 const app = express();
+
+// WHY: When deployed behind a reverse proxy (Vercel/Render), trust proxy must be set
+// so req.ip and express-rate-limit key by the real client IP from X-Forwarded-For.
+const rawTrustProxy = process.env.TRUST_PROXY;
+const trustProxyValue =
+  rawTrustProxy === 'false'
+    ? false
+    : rawTrustProxy === 'true'
+      ? true
+      : Number.isInteger(Number(rawTrustProxy)) && rawTrustProxy !== ''
+        ? Number(rawTrustProxy)
+        : 1;
+app.set('trust proxy', trustProxyValue);
 
 // WHY: Enforce an explicit CORS origin allowlist from CORS_ORIGINS instead of
 // reflecting arbitrary origins (`origin: true`), blocking CSRF/cross-origin scraping.
@@ -98,11 +120,25 @@ app.get('/api/v1/health', (req, res) => {
   });
 });
 
+// Deterministic HTTPS Canary for Wi-Fi SSL-strip / HTTP-injection checks
+app.get('/api/v1/wifi/canary', (req, res) => {
+  const crypto = require('crypto');
+  const canary = 'securevault-canary-v1';
+  const sha256 = crypto.createHash('sha256').update(canary).digest('hex');
+  res.status(200).json({
+    success: true,
+    canary,
+    sha256,
+  });
+});
+
 // Mount Routes
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/vault', vaultRoutes);
 app.use('/api/v1/threats', threatRoutes);
 app.use('/api/v1/admin', adminRoutes);
+app.use('/api/v1/trusted-apps', trustedAppRoutes);
+app.use('/api/v1/analyze', analyzeRoutes);
 
 // 404 Handler
 app.use('*', (req, res) => {

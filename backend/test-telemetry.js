@@ -21,15 +21,17 @@ async function testTelemetry() {
     });
     console.log('✅ Threat Log created successfully with ID:', testThreat._id);
 
-    // 2. Test Admin JWT Token Generation & Verification
+    // 2. Test Admin JWT Token Generation & Verification (matches production JWT_ADMIN_SECRET + aud)
     const adminToken = jwt.sign(
-      { role: 'admin', email: 'admin@securevault.local' },
-      process.env.JWT_ACCESS_SECRET,
-      { expiresIn: '2h' }
+      { role: 'admin', email: process.env.ADMIN_EMAIL || 'admin@example.com' },
+      process.env.JWT_ADMIN_SECRET,
+      { expiresIn: '2h', audience: 'securevault-admin' }
     );
-    const decoded = jwt.verify(adminToken, process.env.JWT_ACCESS_SECRET);
+    const decoded = jwt.verify(adminToken, process.env.JWT_ADMIN_SECRET, {
+      audience: 'securevault-admin',
+    });
     if (decoded.role !== 'admin') throw new Error('Admin role verification failed');
-    console.log('✅ Admin JWT Token verified with role: admin');
+    console.log('✅ Admin JWT Token verified with role: admin and aud: securevault-admin');
 
     // 3. Test Threat Telemetry Aggregation
     const count = await ThreatLog.countDocuments();

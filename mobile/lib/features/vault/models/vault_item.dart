@@ -222,8 +222,13 @@ class VaultItem {
       );
 
       final data = DecryptedVaultData.fromJson(decryptedJson);
+      // Legacy v1->v2 DB items lost their plaintext title column; provide a clear
+      // placeholder when title is absent inside encrypted JSON so the user can rename it.
+      final resolvedTitle = (data.title != null && data.title!.trim().isNotEmpty)
+          ? data.title!
+          : (title == 'Encrypted Item' ? 'Legacy Item (Tap to Rename)' : title);
       return copyWith(
-        title: data.title ?? title,
+        title: resolvedTitle,
         type: data.itemType ?? type,
         decryptedData: data,
       );
