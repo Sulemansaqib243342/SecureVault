@@ -1439,7 +1439,7 @@ export default function App() {
                     <h3 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF' }}>Argon2id Key Derivation</h3>
                   </div>
                   <p style={{ fontSize: '12.5px', color: '#94A3B8', lineHeight: 1.5 }}>
-                    Master password is never transmitted or saved. Client derives a 256-bit symmetric key locally using memory-hard Argon2id (64MB RAM, 3 iterations, 4 parallelism channels).
+                    Master password is never transmitted or saved. Client derives a 256-bit symmetric key locally using memory-hard Argon2id (64MB RAM, 2 iterations, 2 parallelism channels).
                   </p>
                 </div>
 

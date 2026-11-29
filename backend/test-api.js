@@ -53,7 +53,8 @@ async function runTests() {
           let resData = '';
           res.on('data', (chunk) => (resData += chunk));
           res.on('end', () => {
-            try {
+            let testEmail = null;
+  try {
               resolve({ status: res.statusCode, data: JSON.parse(resData) });
             } catch (e) {
               resolve({ status: res.statusCode, raw: resData });
@@ -67,13 +68,14 @@ async function runTests() {
     });
   };
 
+  let testEmail = null;
   try {
     // 1. Health
     const health = await request('/api/v1/health');
     console.log('1. Health Check:', health.status === 200 && health.data.status === 'ONLINE' ? '✅ PASS' : '❌ FAIL');
 
     // 2. Register
-    const testEmail = `student_${Date.now()}@air.edu.pk`;
+    testEmail = `student_${Date.now()}@air.edu.pk`;
     const reg = await request('/api/v1/auth/register', 'POST', {
       email: testEmail,
       password: 'StrongMasterPassword123!',
@@ -202,6 +204,17 @@ async function runTests() {
   } catch (err) {
     console.error('Test error:', err);
   } finally {
+    if (testEmail) {
+      try {
+        const User = require('./src/models/User');
+        const VaultItem = require('./src/models/VaultItem');
+        const u = await User.findOne({ email: testEmail });
+        if (u) {
+          await VaultItem.deleteMany({ userId: u._id });
+          await User.deleteOne({ _id: u._id });
+        }
+      } catch (_) {}
+    }
     server.close();
     process.exit(0);
   }
