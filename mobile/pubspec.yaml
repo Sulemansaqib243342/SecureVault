@@ -13,7 +13,6 @@ dependencies:
   # ── UI & Icons ──
   cupertino_icons: ^1.0.8          # iOS-style icons
   google_fonts: ^6.2.1             # Professional typography from Google Fonts
-  flutter_svg: ^2.0.10+1           # SVG rendering for custom graphics
 
   # ── State Management ──
   provider: ^6.1.2                 # Simple, recommended state management
@@ -23,7 +22,6 @@ dependencies:
 
   # ── Networking ──
   dio: ^5.7.0                      # HTTP client with interceptors for JWT refresh
-  connectivity_plus: ^6.1.0        # Network connectivity detection (offline-first)
 
   # ── Secure Storage & Local Database ──
   flutter_secure_storage: ^9.2.2   # AES-encrypted key-value store (Android Keystore backed)
@@ -33,7 +31,6 @@ dependencies:
   # ── Cryptography ──
   cryptography: ^2.7.0             # AES-256-GCM, PBKDF2, SHA-256
   crypto: ^3.0.5                   # SHA-1 for HaveIBeenPwned k-anonymity hash
-  convert: ^3.1.1                  # Base64/hex encoding utilities
   uuid: ^4.5.1                     # UUID generation for vault item IDs
 
   # ── Biometrics & Auth ──
@@ -45,7 +42,6 @@ dependencies:
 
   # ── Utilities ──
   intl: ^0.19.0                    # Date formatting, localization
-  path_provider_android: 2.2.15
 
 dev_dependencies:
   flutter_test:

@@ -38,11 +38,19 @@ class PhishingProvider extends ChangeNotifier {
         _telemetryReporter = telemetryReporter ?? ThreatReporterService(),
         _blocklist = blocklist ?? PhishingBlocklistService.instance,
         _storage = storage ?? const FlutterSecureStorage() {
-    Future.wait([
+    _ensureAssetsLoaded().then((_) => notifyListeners());
+  }
+
+  bool _assetsLoaded = false;
+
+  Future<void> _ensureAssetsLoaded() async {
+    if (_assetsLoaded) return;
+    await Future.wait([
       _blocklist.ensureLoaded(),
       _service.loadPatterns(),
       _mlClassifier.loadFromAsset(),
-    ]).then((_) => notifyListeners());
+    ]);
+    _assetsLoaded = true;
   }
 
   PhishingAnalysisResult? _result;
@@ -153,12 +161,7 @@ class PhishingProvider extends ChangeNotifier {
     _deepScanError = null;
     notifyListeners();
 
-    await Future.wait([
-      _blocklist.ensureLoaded(),
-      _service.loadPatterns(),
-      _mlClassifier.loadFromAsset(),
-    ]);
-    await Future.delayed(const Duration(milliseconds: 200));
+    await _ensureAssetsLoaded();
 
     try {
       final rulesResult = _service.analyze(text);

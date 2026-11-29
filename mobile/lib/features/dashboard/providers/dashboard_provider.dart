@@ -108,9 +108,11 @@ class DashboardProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      await _refreshFlagSecure();
-      await wifiProvider.scan();
-      await permissionProvider.scanApps();
+      await Future.wait([
+        _refreshFlagSecure(),
+        wifiProvider.scan(),
+        permissionProvider.scanApps(),
+      ]);
 
       if (vaultProvider.isUnlocked) {
         await breachProvider.auditVault(vaultProvider);
