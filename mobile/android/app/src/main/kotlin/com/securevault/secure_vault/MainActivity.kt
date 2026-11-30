@@ -19,7 +19,14 @@ import kotlin.concurrent.thread
 class MainActivity : FlutterFragmentActivity() {
     private val PERMISSIONS_CHANNEL = "com.securevault.app/permissions"
     private val WIFI_CHANNEL = "com.securevault.app/wifi"
+    private val FILES_CHANNEL = "com.securevault.app/files"
     private val SMS_EVENT_CHANNEL = "com.securevault.app/sms_events"
+
+    private val REQ_CREATE_BACKUP = 9101
+    private val REQ_OPEN_BACKUP = 9102
+
+    private var pendingFileResult: MethodChannel.Result? = null
+    private var pendingExportContent: String? = null
 
     private lateinit var permissionAuditor: PermissionAuditor
     private lateinit var wifiSecurityScanner: WifiSecurityScanner
@@ -161,6 +168,43 @@ class MainActivity : FlutterFragmentActivity() {
                 }
             }
 
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, FILES_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "saveBackupFile" -> {
+                        val filename = call.argument<String>("filename") ?: "securevault-backup.json"
+                        val content = call.argument<String>("content") ?: ""
+                        if (pendingFileResult != null) {
+                            result.error("BUSY", "Another file operation is in progress", null)
+                            return@setMethodCallHandler
+                        }
+                        pendingFileResult = result
+                        pendingExportContent = content
+                        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "application/json"
+                            putExtra(Intent.EXTRA_TITLE, filename)
+                        }
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, REQ_CREATE_BACKUP)
+                    }
+                    "pickBackupFile" -> {
+                        if (pendingFileResult != null) {
+                            result.error("BUSY", "Another file operation is in progress", null)
+                            return@setMethodCallHandler
+                        }
+                        pendingFileResult = result
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                        }
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, REQ_OPEN_BACKUP)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, SMS_EVENT_CHANNEL)
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
@@ -196,6 +240,41 @@ class MainActivity : FlutterFragmentActivity() {
             } catch (_: Exception) {}
         }
         smsReceiver = null
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val pending = pendingFileResult ?: return
+        if (requestCode != REQ_CREATE_BACKUP && requestCode != REQ_OPEN_BACKUP) return
+
+        pendingFileResult = null
+        val contentToWrite = pendingExportContent
+        pendingExportContent = null
+
+        if (resultCode != RESULT_OK || data?.data == null) {
+            pending.success(if (requestCode == REQ_CREATE_BACKUP) false else null)
+            return
+        }
+
+        val uri = data.data!!
+        thread {
+            try {
+                if (requestCode == REQ_CREATE_BACKUP) {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write((contentToWrite ?: "").toByteArray(Charsets.UTF_8))
+                    }
+                    runOnUiThread { pending.success(true) }
+                } else {
+                    val text = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                        it.readText()
+                    }
+                    runOnUiThread { pending.success(text) }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { pending.error("FILE_IO_FAILED", e.message, null) }
+            }
+        }
     }
 
     override fun onDestroy() {

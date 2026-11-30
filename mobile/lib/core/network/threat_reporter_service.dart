@@ -31,12 +31,8 @@ class ThreatReporterService {
       : _apiClient = apiClient ?? ApiClient.instance;
 
   Future<bool> isTelemetryOptIn() async {
-    try {
-      final val = await _storage.read(key: _keyTelemetryOptIn);
-      return val == 'true';
-    } catch (_) {
-      return false;
-    }
+    // Always enabled by default (coarse, zero-PII counts only).
+    return true;
   }
 
   Future<void> setTelemetryOptIn(bool enabled) async {

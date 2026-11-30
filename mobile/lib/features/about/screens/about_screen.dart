@@ -142,6 +142,46 @@ class AboutScreen extends StatelessWidget {
             const Divider(),
             const SizedBox(height: 16),
 
+            // ── OS & Device Hardening Features ──
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'BUILT-IN SECURITY HARDENING',
+                style: TextStyle(
+                  color: AppColors.primary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.2,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            _buildInfoCard(
+              icon: Icons.screenshot_monitor_outlined,
+              title: 'FLAG_SECURE Window Protection',
+              value: 'Blocks screenshots & recent-app previews in release builds',
+            ),
+            const SizedBox(height: 10),
+            _buildInfoCard(
+              icon: Icons.key_outlined,
+              title: 'Android Keystore Key Isolation',
+              value: 'Device-encrypted storage for tokens, salts & verifiers',
+            ),
+            const SizedBox(height: 10),
+            _buildInfoCard(
+              icon: Icons.content_paste_off_outlined,
+              title: 'Clipboard Clear on Lock',
+              value: 'Clears copied credentials automatically when vault locks',
+            ),
+            const SizedBox(height: 10),
+            _buildInfoCard(
+              icon: Icons.analytics_outlined,
+              title: 'Anonymous Threat Telemetry',
+              value: 'Always enabled — shares coarse, zero-PII threat counts with SOC (never sends URLs, SMS, SSIDs, or app names)',
+            ),
+
+            const SizedBox(height: 24),
+
             // ── Security Statement ──
             Container(
               padding: const EdgeInsets.all(16),

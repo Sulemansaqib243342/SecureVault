@@ -5,16 +5,12 @@
 // Phase 2: Static layout. Later phases will wire real settings.
 // ============================================
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/constants/app_colors.dart';
-import '../../../core/network/api_client.dart';
-import '../../../core/network/api_endpoints.dart';
-import '../../../core/network/threat_reporter_service.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../vault/providers/vault_provider.dart';
 
@@ -76,71 +72,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const MethodChannel('com.securevault.app/permissions').invokeMethod('openAutofillSettings');
             },
           ),
-          FutureBuilder<bool>(
-            future: ThreatReporterService().isTelemetryOptIn(),
-            builder: (context, snapshot) {
-              final optedIn = snapshot.data ?? false;
-              return _buildSettingsTile(
-                icon: Icons.analytics_outlined,
-                title: 'Anonymous Threat Telemetry (Opt-In)',
-                subtitle: 'Share coarse threat counts/categories with SOC. Never sends URLs, SMS text, SSIDs, or app names.',
-                trailing: Switch(
-                  value: optedIn,
-                  activeThumbColor: AppColors.primary,
-                  onChanged: (val) async {
-                    await ThreatReporterService().setTelemetryOptIn(val);
-                    if (mounted) setState(() {});
-                  },
-                ),
-              );
-            },
-          ),
 
           const Divider(indent: 16, endIndent: 16),
 
-          // ── Data Section ──
-          _buildSectionHeader('Data & Cloud Sync'),
+          // ── Backup & Sync Section ──
+          _buildSectionHeader('Backup & Sync'),
           Consumer<AuthProvider>(
             builder: (context, auth, _) {
               if (auth.isLoggedIn) {
-                return Column(
-                  children: [
-                    _buildSettingsTile(
-                      icon: Icons.account_circle,
-                      title: 'Signed in as',
-                      subtitle: auth.userEmail ?? 'Authenticated User',
-                      trailing: TextButton(
-                        onPressed: () async {
-                          await auth.logout();
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Logged out from cloud sync.')),
-                            );
-                          }
-                        },
-                        child: const Text('Sign Out', style: TextStyle(color: AppColors.cyberRed)),
-                      ),
-                    ),
-                    _buildSettingsTile(
-                      icon: Icons.cloud_sync,
-                      title: 'Sync Now',
-                      subtitle: 'Push local updates & fetch cloud items',
-                      onTap: () async {
-                        final vault = context.read<VaultProvider>();
-                        final res = await vault.syncWithCloud();
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(res.success
-                                  ? 'Synced successfully! (+${res.itemsUploaded} up, +${res.itemsDownloaded} down)'
-                                  : (res.error ?? 'Sync failed')),
-                              backgroundColor: res.success ? AppColors.cyberGreen : AppColors.cyberRed,
-                            ),
-                          );
-                        }
-                      },
-                    ),
-                  ],
+                return _buildSettingsTile(
+                  icon: Icons.account_circle,
+                  title: 'Signed in as (Auto-Sync On)',
+                  subtitle: auth.userEmail ?? 'Authenticated User',
+                  trailing: TextButton(
+                    onPressed: () async {
+                      await auth.logout();
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Logged out from cloud sync.')),
+                        );
+                      }
+                    },
+                    child: const Text('Sign Out', style: TextStyle(color: AppColors.cyberRed)),
+                  ),
                 );
               } else {
                 return _buildSettingsTile(
@@ -175,20 +129,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _buildSettingsTile(
             icon: Icons.upload_outlined,
             title: 'Import Encrypted Backup',
-            subtitle: 'Restore items from a password-protected backup',
+            subtitle: 'Restore items from a password-protected backup file',
             onTap: () => _showImportVaultDialog(vault),
-          ),
-          FutureBuilder<String>(
-            future: ApiClient.instance.getBaseUrl(),
-            builder: (context, snapshot) {
-              final currentUrl = snapshot.data ?? ApiEndpoints.defaultBaseUrl;
-              return _buildSettingsTile(
-                icon: Icons.dns_outlined,
-                title: 'Backend Server URL',
-                subtitle: currentUrl,
-                onTap: () => _showServerUrlDialog(context, currentUrl),
-              );
-            },
           ),
 
           const Divider(indent: 16, endIndent: 16),
@@ -384,124 +326,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  void _showServerUrlDialog(BuildContext context, String currentUrl) {
-    if (kReleaseMode) {
-      showDialog(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: AppColors.surface,
-          title: const Text('Production Backend URL', style: TextStyle(color: Colors.white, fontSize: 18)),
-          content: Text(
-            'Release builds enforce HTTPS and are locked to:\n\n$currentUrl\n\nCustom HTTP URL overrides are only enabled in debug builds.',
-            style: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
-          ),
-          actions: [
-            ElevatedButton(
-              onPressed: () => Navigator.pop(ctx),
-              style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.black),
-              child: const Text('OK'),
-            ),
-          ],
-        ),
-      );
-      return;
-    }
-
-    final controller = TextEditingController(text: currentUrl);
-
-    showDialog(
-      context: context,
-      builder: (ctx) {
-        return AlertDialog(
-          backgroundColor: AppColors.surface,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text('Backend API Server URL (Debug)', style: TextStyle(color: Colors.white, fontSize: 18)),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                'Select preset or enter your backend API URL (e.g. your PC LAN IP in debug mode):',
-                style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
-              ),
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () {
-                        controller.text = 'http://10.0.2.2:5050/api/v1';
-                      },
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColors.primary,
-                        side: const BorderSide(color: AppColors.primary),
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                      ),
-                      child: const Text('Emulator (10.0.2.2)', style: TextStyle(fontSize: 11)),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () {
-                        controller.text = 'https://securevault001.vercel.app/api/v1';
-                      },
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColors.cyberBlue,
-                        side: const BorderSide(color: AppColors.cyberBlue),
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                      ),
-                      child: const Text('Vercel Production', style: TextStyle(fontSize: 11)),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: controller,
-                style: const TextStyle(color: Colors.white, fontSize: 14),
-                decoration: InputDecoration(
-                  labelText: 'API Base URL',
-                  filled: true,
-                  fillColor: AppColors.background,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel', style: TextStyle(color: AppColors.textSecondary)),
-            ),
-            ElevatedButton(
-              onPressed: () async {
-                final newUrl = controller.text.trim();
-                if (newUrl.isNotEmpty) {
-                  final messenger = ScaffoldMessenger.of(context);
-                  Navigator.pop(ctx);
-                  await ApiClient.instance.setBaseUrl(newUrl);
-                  if (mounted) setState(() {});
-                  messenger.showSnackBar(
-                    SnackBar(
-                      content: Text('API Server URL updated to: $newUrl'),
-                      backgroundColor: AppColors.cyberGreen,
-                    ),
-                  );
-                }
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: Colors.black,
-              ),
-              child: const Text('Save'),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
   void _showAutoLockDialog(VaultProvider vault) {
     showDialog(
       context: context,
@@ -670,7 +494,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             const Text(
-              'Enter a strong backup password (8+ chars). Your items will be encrypted with Argon2id + AES-256-GCM.',
+              'Enter a strong backup password (8+ chars). Choose where to save the encrypted .json file on your device.',
               style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
             ),
             const SizedBox(height: 10),
@@ -689,14 +513,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onPressed: () async {
               try {
                 final jsonStr = await vault.exportEncryptedBackup(pwdCtrl.text);
-                await Clipboard.setData(ClipboardData(text: jsonStr));
+                final dateTag = DateTime.now().toIso8601String().split('T').first;
+                final saved = await const MethodChannel('com.securevault.app/files')
+                    .invokeMethod<bool>('saveBackupFile', {
+                  'filename': 'securevault-backup-$dateTag.json',
+                  'content': jsonStr,
+                });
                 if (!ctx.mounted) return;
                 Navigator.pop(ctx);
                 if (!mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
-                    content: Text('Encrypted backup for ${vault.items.length} items copied to clipboard.'),
-                    backgroundColor: AppColors.safe,
+                    content: Text(
+                      saved == true
+                          ? 'Encrypted backup (${vault.items.length} items) saved to device.'
+                          : 'Export cancelled.',
+                    ),
+                    backgroundColor: saved == true ? AppColors.safe : AppColors.warning,
                   ),
                 );
               } catch (e) {
@@ -706,7 +539,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 );
               }
             },
-            child: const Text('Export & Copy'),
+            child: const Text('Choose Location & Save'),
           ),
         ],
       ),
@@ -726,60 +559,96 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     final jsonCtrl = TextEditingController();
     final pwdCtrl = TextEditingController();
+    var fileLoaded = false;
+
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        title: const Text('Import Encrypted Backup', style: TextStyle(color: Colors.white)),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: jsonCtrl,
-                maxLines: 4,
-                style: const TextStyle(color: Colors.white, fontSize: 11, fontFamily: 'monospace'),
-                decoration: const InputDecoration(labelText: 'Paste Encrypted Backup JSON'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: pwdCtrl,
-                obscureText: true,
-                style: const TextStyle(color: Colors.white),
-                decoration: const InputDecoration(labelText: 'Backup Password'),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.black),
-            onPressed: () async {
-              try {
-                final count = await vault.importEncryptedBackup(
-                  backupJson: jsonCtrl.text.trim(),
-                  backupPassword: pwdCtrl.text,
-                );
-                if (!ctx.mounted) return;
-                Navigator.pop(ctx);
-                if (!mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('Imported $count item(s) into vault.'),
-                    backgroundColor: AppColors.safe,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          title: const Text('Import Encrypted Backup', style: TextStyle(color: Colors.white)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    try {
+                      final content = await const MethodChannel('com.securevault.app/files')
+                          .invokeMethod<String>('pickBackupFile');
+                      if (content != null && content.trim().isNotEmpty) {
+                        jsonCtrl.text = content.trim();
+                        setDialogState(() => fileLoaded = true);
+                      }
+                    } catch (e) {
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Could not read file: $e'), backgroundColor: AppColors.danger),
+                      );
+                    }
+                  },
+                  icon: Icon(
+                    fileLoaded ? Icons.check_circle : Icons.folder_open,
+                    color: fileLoaded ? AppColors.safe : AppColors.primary,
                   ),
-                );
-              } catch (e) {
-                if (!mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Import failed: $e'), backgroundColor: AppColors.danger),
-                );
-              }
-            },
-            child: const Text('Import'),
+                  label: Text(
+                    fileLoaded ? 'Backup File Selected ✓' : 'Select Backup File (.json)',
+                    style: TextStyle(color: fileLoaded ? AppColors.safe : AppColors.primary),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: fileLoaded ? AppColors.safe : AppColors.primary),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: pwdCtrl,
+                  obscureText: true,
+                  style: const TextStyle(color: Colors.white),
+                  decoration: const InputDecoration(labelText: 'Backup Password'),
+                ),
+              ],
+            ),
           ),
-        ],
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.black),
+              onPressed: () async {
+                if (jsonCtrl.text.trim().isEmpty) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Please select a backup file first.'),
+                      backgroundColor: AppColors.warning,
+                    ),
+                  );
+                  return;
+                }
+                try {
+                  final count = await vault.importEncryptedBackup(
+                    backupJson: jsonCtrl.text.trim(),
+                    backupPassword: pwdCtrl.text,
+                  );
+                  if (!ctx.mounted) return;
+                  Navigator.pop(ctx);
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Imported $count item(s) into vault.'),
+                      backgroundColor: AppColors.safe,
+                    ),
+                  );
+                } catch (e) {
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Import failed: $e'), backgroundColor: AppColors.danger),
+                  );
+                }
+              },
+              child: const Text('Import'),
+            ),
+          ],
+        ),
       ),
     );
   }

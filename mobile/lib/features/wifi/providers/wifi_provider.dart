@@ -145,6 +145,9 @@ class WifiProvider extends ChangeNotifier {
             .toList();
         _evilTwinResult = WifiEvilTwinDetector.detect(_nearbyNetworks);
       }
+      if (_activeWifi != null) {
+        _recomputeTrustScore();
+      }
       final cachedHist = await _storage.read(key: 'wifi_scan_history');
       if (cachedHist != null && cachedHist.isNotEmpty) {
         final List<dynamic> list = jsonDecode(cachedHist);

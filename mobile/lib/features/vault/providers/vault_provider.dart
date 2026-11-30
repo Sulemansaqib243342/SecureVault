@@ -21,6 +21,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:local_auth/local_auth.dart';
 
 import '../../../core/crypto/vault_crypto.dart';
+import '../../../core/network/api_client.dart';
 import '../../../core/storage/vault_database.dart';
 import '../models/vault_item.dart';
 import '../services/vault_backup_service.dart';
@@ -229,6 +230,7 @@ class VaultProvider extends ChangeNotifier {
 
       await _loadAndDecryptItems();
       notifyListeners();
+      unawaited(_triggerAutoSync());
       return true;
     } catch (e) {
       debugPrint('unlockWithPassword error: $e');
@@ -265,6 +267,7 @@ class VaultProvider extends ChangeNotifier {
 
       await _loadAndDecryptItems();
       notifyListeners();
+      unawaited(_triggerAutoSync());
       return true;
     } catch (e) {
       debugPrint('unlockWithBiometrics error: $e');
@@ -427,6 +430,7 @@ class VaultProvider extends ChangeNotifier {
     await VaultDatabase.instance.insertItem(newItem);
     _items.insert(0, newItem);
     notifyListeners();
+    unawaited(_triggerAutoSync());
   }
 
   /// Updates an existing vault item
@@ -451,6 +455,7 @@ class VaultProvider extends ChangeNotifier {
     await VaultDatabase.instance.updateItem(updated);
     _items[index] = updated;
     notifyListeners();
+    unawaited(_triggerAutoSync());
   }
 
   /// Deletes an item (soft delete in SQLite)
@@ -459,6 +464,7 @@ class VaultProvider extends ChangeNotifier {
     await VaultDatabase.instance.deleteItem(id);
     _items.removeWhere((item) => item.id == id);
     notifyListeners();
+    unawaited(_triggerAutoSync());
   }
 
   /// Filters items by search query and optional type
@@ -476,6 +482,16 @@ class VaultProvider extends ChangeNotifier {
 
       return matchesTitle || matchesUsername || matchesUrl;
     }).toList();
+  }
+
+  /// Silently syncs in the background when authenticated (zero manual button needed).
+  Future<void> _triggerAutoSync() async {
+    try {
+      if (_isSyncing) return;
+      final hasSession = await ApiClient.instance.hasValidSession();
+      if (!hasSession) return;
+      await syncWithCloud();
+    } catch (_) {}
   }
 
   /// Triggers two-way cloud sync with Last-Write-Wins conflict resolution

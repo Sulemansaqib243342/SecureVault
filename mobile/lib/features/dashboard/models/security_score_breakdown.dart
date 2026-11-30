@@ -137,27 +137,29 @@ class SecurityScoreBreakdown {
   }) {
     // ── 1. Password Vault Pillar (Max 30) ──
     int vScore = 0;
-    if (isMasterPasswordSet) vScore += 12;
-    if (isBiometricEnabled) vScore += 4;
-    if (vaultItemsCount > 0) vScore += 4;
-    if (vaultItemsCount > 0 &&
-        pwnedPasswordsCount == 0 &&
-        reusedPasswordsCount == 0 &&
-        weakPasswordsCount == 0) {
-      vScore += 10;
-    } else if (vaultItemsCount > 0) {
-      int hygiene = 10;
-      hygiene -= (pwnedPasswordsCount * 4);
-      hygiene -= (reusedPasswordsCount * 2);
-      hygiene -= (weakPasswordsCount * 2);
-      vScore += hygiene.clamp(0, 10);
+    if (isMasterPasswordSet) {
+      vScore += 12;
+      if (isBiometricEnabled) vScore += 4;
+      if (pwnedPasswordsCount == 0 &&
+          reusedPasswordsCount == 0 &&
+          weakPasswordsCount == 0) {
+        // Locked or empty vault with no known breaches/weaknesses keeps clean hygiene points
+        vScore += 14;
+      } else {
+        vScore += 4;
+        int hygiene = 10;
+        hygiene -= (pwnedPasswordsCount * 4);
+        hygiene -= (reusedPasswordsCount * 2);
+        hygiene -= (weakPasswordsCount * 2);
+        vScore += hygiene.clamp(0, 10);
+      }
     }
     vScore = vScore.clamp(0, 30);
 
     // ── 2. App Permissions Pillar (Max 25) ──
     int pScore = totalAuditedApps == 0 ? 15 : 25;
     pScore -= (criticalAppsCount * 8);
-    pScore -= (highRiskAppsCount * 4);
+    pScore -= (highRiskAppsCount * 2).clamp(0, 8);
     pScore = pScore.clamp(0, 25);
 
     // ── 3. Wi-Fi Security Pillar (Max 20) ──

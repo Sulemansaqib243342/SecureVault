@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../breach/providers/breach_provider.dart';
 import '../../permissions/providers/permission_provider.dart';
+import '../../phishing/providers/phishing_provider.dart';
 import '../../vault/providers/vault_provider.dart';
 import '../../wifi/providers/wifi_provider.dart';
 import '../models/security_score_breakdown.dart';
@@ -39,12 +40,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final permissions = Provider.of<PermissionProvider>(context, listen: false);
     final wifi = Provider.of<WifiProvider>(context, listen: false);
     final breach = Provider.of<BreachProvider>(context, listen: false);
+    final phishing = Provider.of<PhishingProvider>(context, listen: false);
 
     dashboard.recalculate(
       vaultProvider: vault,
       permissionProvider: permissions,
       wifiProvider: wifi,
       breachProvider: breach,
+      phishingProvider: phishing,
     );
   }
 
@@ -73,13 +76,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
             icon: const Icon(Icons.refresh),
             tooltip: 'Run Full Audit',
             onPressed: () {
-              Provider.of<DashboardProvider>(context, listen: false)
-                  .runFullSecurityAudit(
-                vaultProvider: vault,
-                permissionProvider: permissions,
-                wifiProvider: wifi,
-                breachProvider: breach,
-              );
+                Provider.of<DashboardProvider>(context, listen: false)
+                    .runFullSecurityAudit(
+                  vaultProvider: vault,
+                  permissionProvider: permissions,
+                  wifiProvider: wifi,
+                  breachProvider: breach,
+                  phishingProvider: Provider.of<PhishingProvider>(context, listen: false),
+                );
             },
           ),
           IconButton(
@@ -102,6 +106,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 permissionProvider: permissions,
                 wifiProvider: wifi,
                 breachProvider: breach,
+                phishingProvider: Provider.of<PhishingProvider>(context, listen: false),
               );
             },
             color: AppColors.primary,
@@ -151,9 +156,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   _buildPillarsGrid(vault, permissions, wifi, breach),
 
                   const SizedBox(height: 20),
-
-                  // ── System Hardening Footer ──
-                  _buildSystemHardeningCard(),
 
                   const SizedBox(height: 24),
                 ],
@@ -317,6 +319,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 permissionProvider: permissions,
                 wifiProvider: wifi,
                 breachProvider: breach,
+                phishingProvider: Provider.of<PhishingProvider>(context, listen: false),
               );
             },
       icon: isAuditing
@@ -609,87 +612,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildSystemHardeningCard() {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.cardBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: const [
-              Icon(Icons.memory, color: AppColors.secondary, size: 20),
-              SizedBox(width: 8),
-              Text(
-                'Operating System Hardening',
-                style: TextStyle(
-                  color: AppColors.textPrimary,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 14,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          _buildHardeningRow(
-            'FLAG_SECURE Window Protection',
-            'Screenshots & recent-app switcher previews blocked',
-            true,
-          ),
-          _buildHardeningRow(
-            'Android Keystore Key Isolation',
-            'Hardware-backed cryptographic storage',
-            true,
-          ),
-          _buildHardeningRow(
-            'Automated Clipboard Purge',
-            'Purges sensitive copied credentials after 30 seconds',
-            true,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildHardeningRow(String title, String desc, bool isActive) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Icon(Icons.check, color: AppColors.safe, size: 16),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    color: AppColors.textPrimary,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                Text(
-                  desc,
-                  style: const TextStyle(
-                    color: AppColors.textHint,
-                    fontSize: 10,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
       ),
     );
   }

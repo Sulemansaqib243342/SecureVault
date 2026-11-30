@@ -219,11 +219,6 @@ class _WifiScreenState extends State<WifiScreen> {
                     // ── Security Diagnostics Checklist ──
                     _buildDiagnosticsCard(active),
 
-                    const SizedBox(height: 18),
-
-                    // ── Defensive Recommendations ──
-                    _buildRecommendations(active),
-
                     const SizedBox(height: 22),
                   ] else if (active != null && !active.connected) ...[
                     Container(
@@ -550,11 +545,10 @@ class _WifiScreenState extends State<WifiScreen> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'BSSID: ${active.bssid}',
+                      '${active.band} · ${active.securityType}',
                       style: const TextStyle(
                         color: AppColors.textHint,
                         fontSize: 11,
-                        fontFamily: 'monospace',
                       ),
                     ),
                   ],
@@ -727,60 +721,6 @@ class _WifiScreenState extends State<WifiScreen> {
     );
   }
 
-  Widget _buildRecommendations(ActiveWifiNetwork active) {
-    final isRisky = active.status != WifiSecurityStatus.secure;
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: isRisky
-            ? AppColors.danger.withValues(alpha: 0.12)
-            : AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isRisky ? AppColors.danger.withValues(alpha: 0.4) : AppColors.cardBorder,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(
-                isRisky ? Icons.shield_outlined : Icons.verified_user_outlined,
-                color: isRisky ? AppColors.danger : AppColors.primary,
-                size: 20,
-              ),
-              const SizedBox(width: 8),
-              Text(
-                isRisky ? 'Defensive Action Required' : 'Network Security Advice',
-                style: TextStyle(
-                  color: isRisky ? AppColors.danger : AppColors.textPrimary,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 15,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            isRisky
-                ? '• Enable a VPN immediately to encrypt your mobile traffic.\n'
-                  '• Never log into banking apps or provide passwords while on unencrypted or captive networks.\n'
-                  '• Disable "Auto-reconnect" for public hotspots in Android Wi-Fi settings.'
-                : '• Network is secured with strong WPA2/WPA3 authentication.\n'
-                  '• DNS servers are responding properly without redirection anomalies.',
-            style: const TextStyle(
-              color: AppColors.textSecondary,
-              fontSize: 12,
-              height: 1.4,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildNearbyApCard(NearbyWifiNetwork ap) {
     final isOpen = ap.isOpen;
     final apColor = isOpen ? AppColors.danger : AppColors.textSecondary;
@@ -814,11 +754,10 @@ class _WifiScreenState extends State<WifiScreen> {
                   ),
                 ),
                 Text(
-                  ap.bssid,
+                  '${ap.frequency >= 5925 ? "6 GHz" : ap.frequency > 4900 ? "5 GHz" : "2.4 GHz"} · ${ap.level} dBm',
                   style: const TextStyle(
                     color: AppColors.textHint,
                     fontSize: 11,
-                    fontFamily: 'monospace',
                   ),
                 ),
               ],

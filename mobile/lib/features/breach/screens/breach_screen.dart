@@ -25,6 +25,7 @@ class _BreachScreenState extends State<BreachScreen>
   final TextEditingController _passwordController = TextEditingController();
   final TextEditingController _emailController = TextEditingController();
   bool _obscurePassword = true;
+  bool _kAnonymityNotified = false;
 
   @override
   void initState() {
@@ -86,48 +87,6 @@ class _BreachScreenState extends State<BreachScreen>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Info Banner explaining k-Anonymity
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppColors.cardBorder),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.shield_outlined,
-                        color: AppColors.primary, size: 32),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: const [
-                          Text(
-                            'k-Anonymity Protected',
-                            style: TextStyle(
-                              color: AppColors.textPrimary,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 15,
-                            ),
-                          ),
-                          SizedBox(height: 4),
-                          Text(
-                            'Your password never leaves this device. Only the first 5 characters of its SHA-1 hash are sent to HaveIBeenPwned.',
-                            style: TextStyle(
-                              color: AppColors.textSecondary,
-                              fontSize: 12,
-                              height: 1.4,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 24),
 
               // Password Input Field
               TextField(
@@ -183,6 +142,17 @@ class _BreachScreenState extends State<BreachScreen>
                             ),
                           );
                           return;
+                        }
+                        if (!_kAnonymityNotified) {
+                          _kAnonymityNotified = true;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'k-Anonymity Protected: only first 5 SHA-1 hash chars leave your device.',
+                              ),
+                              duration: Duration(seconds: 3),
+                            ),
+                          );
                         }
                         provider.checkPassword(pwd);
                       },

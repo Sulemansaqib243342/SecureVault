@@ -289,10 +289,6 @@ class _PhishingScreenState extends State<PhishingScreen> {
                                 fontSize: 13.5,
                               ),
                             ),
-                            Text(
-                              'Optional RECEIVE_SMS flow; active only while app is open. Analyzed 100% on-device.',
-                              style: TextStyle(color: AppColors.textSecondary, fontSize: 11.5),
-                            ),
                           ],
                         ),
                       ),
@@ -454,11 +450,6 @@ class _PhishingScreenState extends State<PhishingScreen> {
                   const SizedBox(height: 10),
 
                   ...result.indicators.map((ind) => _buildIndicatorCard(ind)),
-
-                  const SizedBox(height: 16),
-
-                  // 4. Defensive Recommendations
-                  _buildRecommendationsCard(result),
                 ],
               ],
             ),
@@ -679,58 +670,6 @@ class _PhishingScreenState extends State<PhishingScreen> {
                   ),
                 ),
               ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildRecommendationsCard(PhishingAnalysisResult result) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.cardBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: const [
-              Icon(Icons.shield, color: AppColors.primary, size: 20),
-              SizedBox(width: 8),
-              Text(
-                'Defensive Action Plan',
-                style: TextStyle(
-                  color: AppColors.textPrimary,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 15,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          ...result.recommendations.map(
-            (rec) => Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('• ', style: TextStyle(color: AppColors.primary, fontSize: 14)),
-                  Expanded(
-                    child: Text(
-                      rec,
-                      style: const TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 12,
-                        height: 1.3,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
             ),
           ),
         ],

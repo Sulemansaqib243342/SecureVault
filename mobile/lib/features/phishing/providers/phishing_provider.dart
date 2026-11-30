@@ -155,7 +155,7 @@ class PhishingProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> analyze(String text) async {
+  Future<void> analyze(String text, {bool isDemoSample = false}) async {
     _inputText = text;
     _isAnalyzing = true;
     _deepScanError = null;
@@ -175,7 +175,9 @@ class PhishingProvider extends ChangeNotifier {
       // WHY: Send ONLY coarse, non-identifying indicators when user opted in.
       // Never transmit raw SMS body or full URLs.
       if (_result != null && _result!.riskLevel == PhishingRiskLevel.dangerous) {
-        _recentDangerousCount++;
+        if (!isDemoSample) {
+          _recentDangerousCount++;
+        }
         final triggeredTitle = _result!.indicators
             .where((i) => i.isTriggered)
             .map((i) => i.title)
@@ -306,7 +308,7 @@ class PhishingProvider extends ChangeNotifier {
 
   void loadSample(String text) {
     _inputText = text;
-    analyze(text);
+    analyze(text, isDemoSample: true);
   }
 
   void clear() {
