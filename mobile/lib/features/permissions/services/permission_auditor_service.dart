@@ -19,7 +19,12 @@ class PermissionAuditorService {
   static const String _keyRegistryJson = 'sv_trusted_apps_cache';
   static const String _keyRegistryEtag = 'sv_trusted_apps_etag';
 
-  final FlutterSecureStorage _storage = const FlutterSecureStorage();
+  final FlutterSecureStorage _storage = const FlutterSecureStorage(
+    aOptions: AndroidOptions(
+      encryptedSharedPreferences: true,
+      resetOnError: true,
+    ),
+  );
 
   Future<Map<String, dynamic>> loadWeights() async {
     try {
@@ -33,8 +38,15 @@ class PermissionAuditorService {
   /// Fetches the remote TrustedApp registry with ETag caching, falling back to
   /// cached storage or bundled fallback asset if offline.
   Future<Map<String, TrustedAppRecord>> fetchTrustedRegistry() async {
-    String? cachedRaw = await _storage.read(key: _keyRegistryJson);
-    final cachedEtag = await _storage.read(key: _keyRegistryEtag);
+    String? cachedRaw;
+    String? cachedEtag;
+    try {
+      cachedRaw = await _storage.read(key: _keyRegistryJson);
+      cachedEtag = await _storage.read(key: _keyRegistryEtag);
+    } catch (_) {
+      cachedRaw = null;
+      cachedEtag = null;
+    }
 
     try {
       ApiClient.instance.initialize();
@@ -52,11 +64,13 @@ class PermissionAuditorService {
       if (res.statusCode == 200 && res.data is Map && res.data['data'] is List) {
         final listJson = jsonEncode(res.data['data']);
         cachedRaw = listJson;
-        await _storage.write(key: _keyRegistryJson, value: listJson);
-        final etag = res.headers.value('etag');
-        if (etag != null) {
-          await _storage.write(key: _keyRegistryEtag, value: etag);
-        }
+        try {
+          await _storage.write(key: _keyRegistryJson, value: listJson);
+          final etag = res.headers.value('etag');
+          if (etag != null) {
+            await _storage.write(key: _keyRegistryEtag, value: etag);
+          }
+        } catch (_) {}
       }
     } catch (_) {
       // Offline or unconfigured backend: use cached/fallback registry

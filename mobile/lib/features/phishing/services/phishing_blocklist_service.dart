@@ -19,7 +19,12 @@ class PhishingBlocklistService {
   static const String _cacheKeyUpdatedAt = 'sv_openphish_updated_at';
   static const Duration _refreshInterval = Duration(hours: 12);
 
-  final FlutterSecureStorage _storage = const FlutterSecureStorage();
+  final FlutterSecureStorage _storage = const FlutterSecureStorage(
+    aOptions: AndroidOptions(
+      encryptedSharedPreferences: true,
+      resetOnError: true,
+    ),
+  );
   final Set<String> _blockedHosts = {};
   final Set<String> _blockedUrls = {};
   bool _isLoaded = false;

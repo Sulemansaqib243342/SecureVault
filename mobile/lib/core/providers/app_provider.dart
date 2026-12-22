@@ -23,7 +23,10 @@ class AppProvider extends ChangeNotifier {
   // WHY flutter_secure_storage: It uses Android Keystore under the hood,
   // so even if someone roots the phone, they can't read our stored values.
   final FlutterSecureStorage _storage = const FlutterSecureStorage(
-    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+    aOptions: AndroidOptions(
+      encryptedSharedPreferences: true,
+      resetOnError: true,
+    ),
   );
 
   /// Called once at app startup to load saved state

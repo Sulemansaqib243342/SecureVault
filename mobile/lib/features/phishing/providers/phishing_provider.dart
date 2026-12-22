@@ -37,7 +37,13 @@ class PhishingProvider extends ChangeNotifier {
         _mlClassifier = mlClassifier ?? MlClassifier(),
         _telemetryReporter = telemetryReporter ?? ThreatReporterService(),
         _blocklist = blocklist ?? PhishingBlocklistService.instance,
-        _storage = storage ?? const FlutterSecureStorage() {
+        _storage = storage ??
+            const FlutterSecureStorage(
+              aOptions: AndroidOptions(
+                encryptedSharedPreferences: true,
+                resetOnError: true,
+              ),
+            ) {
     _ensureAssetsLoaded().then((_) => notifyListeners());
   }
 

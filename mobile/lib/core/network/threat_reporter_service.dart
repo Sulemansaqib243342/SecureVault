@@ -14,7 +14,12 @@ import 'api_endpoints.dart';
 
 class ThreatReporterService {
   final ApiClient _apiClient;
-  final FlutterSecureStorage _storage = const FlutterSecureStorage();
+  final FlutterSecureStorage _storage = const FlutterSecureStorage(
+    aOptions: AndroidOptions(
+      encryptedSharedPreferences: true,
+      resetOnError: true,
+    ),
+  );
 
   static const String _keyTelemetryOptIn = 'sv_telemetry_opt_in';
   static const Set<String> _allowedMetadataKeys = {

@@ -66,7 +66,10 @@ class WifiProvider extends ChangeNotifier {
         _telemetryReporter = telemetryReporter ?? ThreatReporterService(),
         _storage = storage ??
             const FlutterSecureStorage(
-              aOptions: AndroidOptions(encryptedSharedPreferences: true),
+              aOptions: AndroidOptions(
+                encryptedSharedPreferences: true,
+                resetOnError: true,
+              ),
             ) {
     _loadCachedWifi();
     _loadSuspiciousSsidBrands();

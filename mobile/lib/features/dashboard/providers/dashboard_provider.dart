@@ -20,7 +20,13 @@ class DashboardProvider extends ChangeNotifier {
   static const String _auditKey = 'sv_last_dashboard_audit';
 
   DashboardProvider({FlutterSecureStorage? storage})
-      : _storage = storage ?? const FlutterSecureStorage() {
+      : _storage = storage ??
+            const FlutterSecureStorage(
+              aOptions: AndroidOptions(
+                encryptedSharedPreferences: true,
+                resetOnError: true,
+              ),
+            ) {
     _loadPersistedAudit();
   }
 

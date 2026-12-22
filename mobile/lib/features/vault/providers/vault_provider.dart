@@ -36,7 +36,10 @@ class VaultProvider extends ChangeNotifier {
   static const _keyAutoLockMinutes = 'vault_autolock_minutes';
 
   final FlutterSecureStorage _storage = const FlutterSecureStorage(
-    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+    aOptions: AndroidOptions(
+      encryptedSharedPreferences: true,
+      resetOnError: true,
+    ),
   );
   final LocalAuthentication _localAuth = LocalAuthentication();
 

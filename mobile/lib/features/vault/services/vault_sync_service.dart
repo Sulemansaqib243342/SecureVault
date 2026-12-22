@@ -21,13 +21,22 @@ class SyncResult {
 class VaultSyncService {
   final VaultDatabase _db = VaultDatabase.instance;
   final ApiClient _apiClient = ApiClient.instance;
-  final FlutterSecureStorage _storage = const FlutterSecureStorage();
+  final FlutterSecureStorage _storage = const FlutterSecureStorage(
+    aOptions: AndroidOptions(
+      encryptedSharedPreferences: true,
+      resetOnError: true,
+    ),
+  );
 
   static const String _keyLastSyncTimestamp = 'sv_last_sync_timestamp';
 
   Future<int> getLastSyncTimestamp() async {
-    final val = await _storage.read(key: _keyLastSyncTimestamp);
-    return val != null ? int.tryParse(val) ?? 0 : 0;
+    try {
+      final val = await _storage.read(key: _keyLastSyncTimestamp);
+      return val != null ? int.tryParse(val) ?? 0 : 0;
+    } catch (_) {
+      return 0;
+    }
   }
 
   Future<void> setLastSyncTimestamp(int timestamp) async {

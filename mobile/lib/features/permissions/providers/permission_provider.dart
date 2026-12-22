@@ -15,7 +15,10 @@ class PermissionProvider extends ChangeNotifier {
   final PermissionAuditorService _service;
   final ThreatReporterService _telemetryReporter;
   final FlutterSecureStorage _storage = const FlutterSecureStorage(
-    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+    aOptions: AndroidOptions(
+      encryptedSharedPreferences: true,
+      resetOnError: true,
+    ),
   );
 
   PermissionProvider({
