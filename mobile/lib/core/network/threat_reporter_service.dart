@@ -1,9 +1,10 @@
 // ============================================
-// ThreatReporterService — Opt-In Anonymized Telemetry Dispatcher
+// ThreatReporterService — Always-On Zero-PII Telemetry Dispatcher
 //
-// WHY: Privacy-by-design. Telemetry is strictly OPT-IN (default OFF) in Settings.
-// Never sends raw SMS text, full URLs, SSIDs, BSSIDs, or user app package names;
-// only coarse threat categories, risk levels, and whitelisted indicator metadata.
+// WHY: Privacy-by-design. Telemetry is always enabled (documented in About)
+// and sends only coarse threat categories, risk levels, and whitelisted
+// indicator metadata — never raw SMS text, full URLs, SSIDs, BSSIDs, or
+// user app package names.
 // ============================================
 
 import 'package:flutter/foundation.dart';
@@ -41,7 +42,7 @@ class ThreatReporterService {
     } catch (_) {}
   }
 
-  /// Asynchronously reports an anonymized threat event ONLY if user opted in.
+  /// Asynchronously reports an anonymized, zero-PII threat event.
   Future<void> reportThreat({
     required String threatCategory, // PHISHING_URL, MALICIOUS_SMS, RISKY_APP, WEAK_WIFI
     required String riskLevel, // LOW, MEDIUM, HIGH, CRITICAL
@@ -72,7 +73,7 @@ class ThreatReporterService {
           'metadata': sanitizedMeta,
         },
       );
-      debugPrint('🛡️ Opt-in anonymized threat telemetry reported');
+      debugPrint('🛡️ Anonymized zero-PII threat telemetry reported');
     } catch (e) {
       // Non-blocking: Network telemetry failure should never disrupt mobile client UX
       debugPrint('Threat telemetry report silently bypassed: $e');

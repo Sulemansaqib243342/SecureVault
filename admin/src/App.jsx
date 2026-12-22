@@ -116,9 +116,12 @@ export default function App() {
   }, [token, handleLogout]);
 
   useEffect(() => {
-    fetchData();
+    const initialTimer = setTimeout(fetchData, 0);
     const interval = setInterval(fetchData, 10000);
-    return () => clearInterval(interval);
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(interval);
+    };
   }, [fetchData]);
 
   async function handleLogin(e) {
@@ -249,12 +252,15 @@ export default function App() {
     { name: 'Low', value: countLow, color: '#059669' },
   ].filter((d) => d.value > 0);
 
+  const [todayKey] = useState(() => new Date().toISOString().slice(0, 10));
+
   // Build 7-day timeline data from /admin/stats/threats aggregation
   const timelineChartData = useMemo(() => {
     const timelineMap = {};
+    const base = new Date(`${todayKey}T00:00:00.000Z`);
     for (let i = 6; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
+      const d = new Date(base);
+      d.setUTCDate(d.getUTCDate() - i);
       const key = d.toISOString().slice(0, 10);
       timelineMap[key] = { day: key.slice(5), threats: 0 };
     }
@@ -265,7 +271,7 @@ export default function App() {
       }
     });
     return Object.values(timelineMap);
-  }, [timeSeries]);
+  }, [timeSeries, todayKey]);
 
   const pct = (n) => (totalThreats > 0 ? ((n / totalThreats) * 100).toFixed(1) : '0.0');
 

@@ -1,7 +1,7 @@
 name: secure_vault
 description: "SecureVault - Mobile Cybersecurity Suite & Zero-Knowledge Password Vault"
 publish_to: 'none'
-version: 1.0.0+1
+version: 2.0.0+2
 
 environment:
   sdk: ^3.13.4
@@ -27,6 +27,7 @@ dependencies:
   flutter_secure_storage: ^9.2.2   # AES-encrypted key-value store (Android Keystore backed)
   sqflite: ^2.4.0                  # SQLite database (we'll use this for local vault)
   path: ^1.9.0                     # File path utilities
+  path_provider: ^2.1.6            # Temp cache directory for in-app APK updates
 
   # ── Cryptography ──
   cryptography: ^2.7.0             # AES-256-GCM, PBKDF2, SHA-256

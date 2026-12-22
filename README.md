@@ -52,6 +52,7 @@ Even in the event of an adversary acquiring full access to the cloud backend or 
 - **Client-Side AES-256-GCM:** Authenticated symmetric encryption with 128-bit authentication tags and unique 96-bit random IVs for every record; item `title` and `itemType` are encrypted inside the payload (zero plaintext metadata on disk or in MongoDB).
 - **Argon2id + HKDF-SHA256 Key Separation:** Memory-hard key derivation (`64 MB`, `2` iterations, `2` parallelism, 256-bit output) split via HKDF-SHA256 into an independent Master Encryption Key (MEK) and Local Verifier Key.
 - **Opt-In Biometric Unlock:** Device-protected unlock (`EncryptedSharedPreferences` + `local_auth`), opt-in from Settings (never auto-enabled without consent).
+- **Automatic Background Cloud Sync:** Zero-knowledge ciphertext sync runs automatically on unlock and after vault edits (manual encrypted export/import uses native Android file pickers).
 - **Lock-on-Background & Clipboard Security:** `WidgetsBindingObserver` locks the vault on background (Immediately / 1 min / 5 min) and wipes the clipboard on lock.
 
 ### 2. 🔍 HaveIBeenPwned Breach Checker ($k$-Anonymity)

@@ -119,7 +119,8 @@ class HibpService {
           e.type == DioExceptionType.connectionTimeout) {
         throw Exception('Network error: Unable to reach HaveIBeenPwned service.');
       }
-      throw Exception('Breach check failed: ${e.message}');
+      final detail = e.message ?? e.error?.toString() ?? e.type.name;
+      throw Exception('Breach check failed: $detail');
     }
   }
 

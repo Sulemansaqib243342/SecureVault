@@ -233,6 +233,6 @@ class AuthProvider extends ChangeNotifier {
       final detail = e.message ?? e.error?.toString() ?? e.type.name;
       return 'Network error: $detail';
     }
-    return 'Google authentication failed: $e';
+    return 'Authentication failed: $e';
   }
 }

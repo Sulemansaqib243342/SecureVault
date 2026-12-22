@@ -44,7 +44,7 @@
 **Answer:** Google Play restricts `RECEIVE_SMS` to default SMS handlers or approved financial/security apps. Therefore, SecureVault keeps paste-URL/SMS as the default flow and offers `RECEIVE_SMS` scanning strictly as an **opt-in** feature with an explicit permission disclosure dialog; all SMS analysis stays 100% on-device.
 
 ### Q14: How do you ensure threat telemetry does not leak user PII?
-**Answer:** Telemetry is **opt-in** in Settings (default OFF). `ThreatReporterService` strips raw URLs, SMS bodies, SSIDs, BSSIDs, and app package names, sending only coarse categories (`PHISHING_URL`, `MALICIOUS_SMS`, `RISKY_APP`, `WEAK_WIFI`), risk levels, and whitelisted metadata keys validated by `zod` on the backend.
+**Answer:** Telemetry is always enabled (disclosed clearly in the **About** screen) and strictly zero-PII. `ThreatReporterService` strips raw URLs, SMS bodies, SSIDs, BSSIDs, and app package names, sending only coarse categories (`PHISHING_URL`, `MALICIOUS_SMS`, `RISKY_APP`, `WEAK_WIFI`), risk levels, and whitelisted metadata keys validated by `zod` on the backend.
 
 ### Q15: How does the Wi-Fi Scanner detect Evil-Twin APs, Gateway/DNS changes, and TLS interception?
 **Answer:** `WifiEvilTwinDetector` flags conflicting security types across multiple BSSIDs sharing an SSID (clearly labeled as an *indication, not proof*). `WifiProvider` stores gateway/DNS profiles keyed by `SHA-256(SSID)` to warn on changes, and performs a standard `SecureSocket` TLS handshake to well-known hosts without disabling certificate verification to detect interception proxies.

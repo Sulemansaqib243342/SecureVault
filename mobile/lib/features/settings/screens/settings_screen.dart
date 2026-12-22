@@ -11,6 +11,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/services/app_update_service.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../vault/providers/vault_provider.dart';
 
@@ -138,6 +139,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           // ── App Info Section ──
           _buildSectionHeader('App'),
           _buildSettingsTile(
+            icon: Icons.system_update_outlined,
+            title: 'Check for Updates',
+            subtitle: 'Current version v${AppUpdateService.currentVersion}',
+            onTap: _handleCheckForUpdates,
+          ),
+          _buildSettingsTile(
             icon: Icons.info_outline,
             title: 'About SecureVault',
             subtitle: 'Version, developer info, credits',
@@ -150,6 +157,146 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onTap: _showPrivacyPolicyDialog,
           ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _handleCheckForUpdates() async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
+      const SnackBar(content: Text('Checking for updates...')),
+    );
+    try {
+      final info = await AppUpdateService.instance.checkForUpdate();
+      if (!mounted) return;
+      messenger.hideCurrentSnackBar();
+      if (info == null) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('You are on the latest version (v${AppUpdateService.currentVersion}).'),
+            backgroundColor: AppColors.safe,
+          ),
+        );
+        return;
+      }
+      _showUpdateAvailableDialog(info);
+    } catch (e) {
+      if (!mounted) return;
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Could not check for updates. Please check your internet connection.'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+    }
+  }
+
+  void _showUpdateAvailableDialog(AppUpdateInfo info) {
+    double progress = 0;
+    bool downloading = false;
+    String? statusText;
+
+    showDialog(
+      context: context,
+      barrierDismissible: !downloading,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          title: Text(
+            'Update Available (${info.version})',
+            style: const TextStyle(color: Colors.white, fontSize: 17),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Your existing vault and data stay safe when installing this update.',
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
+              ),
+              if (info.releaseNotes.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  info.releaseNotes.length > 260
+                      ? '${info.releaseNotes.substring(0, 260)}...'
+                      : info.releaseNotes,
+                  style: const TextStyle(color: AppColors.textHint, fontSize: 12),
+                ),
+              ],
+              if (downloading) ...[
+                const SizedBox(height: 14),
+                LinearProgressIndicator(value: progress > 0 ? progress : null),
+                const SizedBox(height: 6),
+                Text(
+                  statusText ?? 'Downloading...',
+                  style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: downloading ? null : () => Navigator.pop(ctx),
+              child: const Text('Later'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.black,
+              ),
+              onPressed: downloading
+                  ? null
+                  : () async {
+                      setDialogState(() {
+                        downloading = true;
+                        statusText = 'Downloading update...';
+                      });
+                      try {
+                        final file = await AppUpdateService.instance.downloadUpdate(
+                          info.downloadUrl,
+                          onProgress: (received, total) {
+                            if (total > 0) {
+                              setDialogState(() {
+                                progress = received / total;
+                                statusText =
+                                    'Downloading ${(progress * 100).toStringAsFixed(0)}%';
+                              });
+                            }
+                          },
+                        );
+                        final result = await AppUpdateService.instance.installApk(file.path);
+                        if (!ctx.mounted) return;
+                        Navigator.pop(ctx);
+                        if (!mounted) return;
+                        if (result == 'PERMISSION_REQUIRED') {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Allow "Install unknown apps" for SecureVault, then tap Check for Updates again.',
+                              ),
+                              backgroundColor: AppColors.warning,
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        if (!ctx.mounted) return;
+                        setDialogState(() {
+                          downloading = false;
+                          statusText = null;
+                        });
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Update failed: $e'),
+                            backgroundColor: AppColors.danger,
+                          ),
+                        );
+                      }
+                    },
+              child: Text(downloading ? 'Downloading...' : 'Update Now'),
+            ),
+          ],
+        ),
       ),
     );
   }
