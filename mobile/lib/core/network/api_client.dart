@@ -7,7 +7,12 @@ class ApiClient {
   ApiClient._();
   static final ApiClient instance = ApiClient._();
 
-  final FlutterSecureStorage _storage = const FlutterSecureStorage();
+  final FlutterSecureStorage _storage = const FlutterSecureStorage(
+    aOptions: AndroidOptions(
+      encryptedSharedPreferences: true,
+      resetOnError: true,
+    ),
+  );
   late final Dio _dio;
 
   static const String _keyAccessToken = 'sv_jwt_access_token';
@@ -16,6 +21,37 @@ class ApiClient {
 
   bool _isRefreshing = false;
   bool _initialized = false;
+
+  // WHY: If Android Keystore throws BadPaddingException/BAD_DECRYPT after an
+  // upgrade or reinstall, clear the unreadable entry and treat it as missing
+  // instead of crashing every outbound HTTP request.
+  Future<String?> _safeRead(String key) async {
+    try {
+      return await _storage.read(key: key);
+    } catch (_) {
+      try {
+        await _storage.delete(key: key);
+      } catch (_) {}
+      return null;
+    }
+  }
+
+  Future<void> _safeWrite(String key, String value) async {
+    try {
+      await _storage.write(key: key, value: value);
+    } catch (_) {
+      try {
+        await _storage.delete(key: key);
+        await _storage.write(key: key, value: value);
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _safeDelete(String key) async {
+    try {
+      await _storage.delete(key: key);
+    } catch (_) {}
+  }
 
   void initialize() {
     if (_initialized) return;
@@ -37,7 +73,7 @@ class ApiClient {
       InterceptorsWrapper(
         onRequest: (options, handler) async {
           if (!kReleaseMode) {
-            final customUrl = await _storage.read(key: _keyBaseUrl);
+            final customUrl = await _safeRead(_keyBaseUrl);
             if (customUrl != null && customUrl.trim().isNotEmpty) {
               options.baseUrl = customUrl.trim();
             }
@@ -53,9 +89,16 @@ class ApiClient {
               ),
             );
           }
-          final token = await _storage.read(key: _keyAccessToken);
-          if (token != null && token.isNotEmpty) {
-            options.headers['Authorization'] = 'Bearer $token';
+          final path = options.path;
+          final isPublicAuthRoute = path == ApiEndpoints.login ||
+              path == ApiEndpoints.register ||
+              path == ApiEndpoints.googleAuth ||
+              path == ApiEndpoints.refresh;
+          if (!isPublicAuthRoute) {
+            final token = await _safeRead(_keyAccessToken);
+            if (token != null && token.isNotEmpty) {
+              options.headers['Authorization'] = 'Bearer $token';
+            }
           }
           return handler.next(options);
         },
@@ -63,7 +106,7 @@ class ApiClient {
           if (error.response?.statusCode == 401 && !_isRefreshing) {
             final refreshed = await _refreshToken();
             if (refreshed) {
-              final token = await _storage.read(key: _keyAccessToken);
+              final token = await _safeRead(_keyAccessToken);
               final opts = Options(
                 method: error.requestOptions.method,
                 headers: {
@@ -93,7 +136,7 @@ class ApiClient {
   Future<bool> _refreshToken() async {
     _isRefreshing = true;
     try {
-      final refreshToken = await _storage.read(key: _keyRefreshToken);
+      final refreshToken = await _safeRead(_keyRefreshToken);
       if (refreshToken == null || refreshToken.isEmpty) {
         _isRefreshing = false;
         return false;
@@ -101,7 +144,7 @@ class ApiClient {
 
       String baseUrl = ApiEndpoints.defaultBaseUrl;
       if (!kReleaseMode) {
-        final customUrl = await _storage.read(key: _keyBaseUrl);
+        final customUrl = await _safeRead(_keyBaseUrl);
         if (customUrl != null && customUrl.trim().isNotEmpty) {
           baseUrl = customUrl.trim();
         }
@@ -114,8 +157,8 @@ class ApiClient {
       );
 
       if (res.statusCode == 200 && res.data['success'] == true) {
-        await _storage.write(key: _keyAccessToken, value: res.data['accessToken']);
-        await _storage.write(key: _keyRefreshToken, value: res.data['refreshToken']);
+        await _safeWrite(_keyAccessToken, res.data['accessToken']);
+        await _safeWrite(_keyRefreshToken, res.data['refreshToken']);
         _isRefreshing = false;
         return true;
       }
@@ -129,26 +172,26 @@ class ApiClient {
   Dio get client => _dio;
 
   Future<void> saveTokens({required String accessToken, required String refreshToken}) async {
-    await _storage.write(key: _keyAccessToken, value: accessToken);
-    await _storage.write(key: _keyRefreshToken, value: refreshToken);
+    await _safeWrite(_keyAccessToken, accessToken);
+    await _safeWrite(_keyRefreshToken, refreshToken);
   }
 
   Future<void> clearTokens() async {
-    await _storage.delete(key: _keyAccessToken);
-    await _storage.delete(key: _keyRefreshToken);
+    await _safeDelete(_keyAccessToken);
+    await _safeDelete(_keyRefreshToken);
   }
 
-  Future<String?> getAccessToken() async => await _storage.read(key: _keyAccessToken);
-  Future<String?> getRefreshToken() async => await _storage.read(key: _keyRefreshToken);
+  Future<String?> getAccessToken() async => await _safeRead(_keyAccessToken);
+  Future<String?> getRefreshToken() async => await _safeRead(_keyRefreshToken);
 
   Future<bool> hasValidSession() async {
-    final token = await _storage.read(key: _keyAccessToken);
+    final token = await _safeRead(_keyAccessToken);
     return token != null && token.isNotEmpty;
   }
 
   Future<String> getBaseUrl() async {
     if (!kReleaseMode) {
-      final customUrl = await _storage.read(key: _keyBaseUrl);
+      final customUrl = await _safeRead(_keyBaseUrl);
       if (customUrl != null && customUrl.trim().isNotEmpty) {
         return customUrl.trim();
       }
@@ -161,7 +204,7 @@ class ApiClient {
       throw UnsupportedError('Custom server URL overrides are disabled in release builds.');
     }
     final trimmed = url.trim();
-    await _storage.write(key: _keyBaseUrl, value: trimmed);
+    await _safeWrite(_keyBaseUrl, trimmed);
     _dio.options.baseUrl = trimmed;
   }
 }

@@ -8,7 +8,12 @@ import '../../../core/network/api_client.dart';
 import '../../../core/network/api_endpoints.dart';
 
 class AuthProvider extends ChangeNotifier {
-  final FlutterSecureStorage _storage = const FlutterSecureStorage();
+  final FlutterSecureStorage _storage = const FlutterSecureStorage(
+    aOptions: AndroidOptions(
+      encryptedSharedPreferences: true,
+      resetOnError: true,
+    ),
+  );
   final ApiClient _apiClient = ApiClient.instance;
 
   static const String _keyUserEmail = 'sv_user_email';
@@ -30,8 +35,13 @@ class AuthProvider extends ChangeNotifier {
   Future<void> initialize() async {
     _apiClient.initialize();
     _isLoggedIn = await _apiClient.hasValidSession();
-    _userEmail = await _storage.read(key: _keyUserEmail);
-    _userSalt = await _storage.read(key: _keyUserSalt);
+    try {
+      _userEmail = await _storage.read(key: _keyUserEmail);
+      _userSalt = await _storage.read(key: _keyUserSalt);
+    } catch (_) {
+      _userEmail = null;
+      _userSalt = null;
+    }
     notifyListeners();
   }
 
