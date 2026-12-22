@@ -66,6 +66,7 @@ class PermissionRiskScorer {
       'com.huawei.appmarket',
       'com.amazon.venezia',
       'com.oppo.market',
+      'com.heytap.market',
       'com.xiaomi.market',
     ],
   };

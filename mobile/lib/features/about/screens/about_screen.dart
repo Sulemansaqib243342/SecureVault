@@ -156,29 +156,7 @@ class AboutScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 12),
-            _buildInfoCard(
-              icon: Icons.screenshot_monitor_outlined,
-              title: 'FLAG_SECURE Window Protection',
-              value: 'Blocks screenshots & recent-app previews in release builds',
-            ),
-            const SizedBox(height: 10),
-            _buildInfoCard(
-              icon: Icons.key_outlined,
-              title: 'Android Keystore Key Isolation',
-              value: 'Device-encrypted storage for tokens, salts & verifiers',
-            ),
-            const SizedBox(height: 10),
-            _buildInfoCard(
-              icon: Icons.content_paste_off_outlined,
-              title: 'Clipboard Clear on Lock',
-              value: 'Clears copied credentials automatically when vault locks',
-            ),
-            const SizedBox(height: 10),
-            _buildInfoCard(
-              icon: Icons.analytics_outlined,
-              title: 'Anonymous Threat Telemetry',
-              value: 'Always enabled — shares coarse, zero-PII threat counts with SOC (never sends URLs, SMS, SSIDs, or app names)',
-            ),
+            _buildHardeningCard(),
 
             const SizedBox(height: 24),
 
@@ -244,27 +222,101 @@ class AboutScreen extends StatelessWidget {
         children: [
           Icon(icon, color: AppColors.primary, size: 22),
           const SizedBox(width: 14),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: const TextStyle(
-                  color: AppColors.textHint,
-                  fontSize: 12,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: AppColors.textHint,
+                    fontSize: 12,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                value,
-                style: const TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
+                const SizedBox(height: 2),
+                Text(
+                  value,
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHardeningCard() {
+    const items = [
+      (
+        Icons.screenshot_monitor_outlined,
+        'FLAG_SECURE Window Protection',
+        'Blocks screenshots & recent-app previews in release builds.',
+      ),
+      (
+        Icons.key_outlined,
+        'Android Keystore Key Isolation',
+        'Device-encrypted storage for tokens, salts & verifiers.',
+      ),
+      (
+        Icons.content_paste_off_outlined,
+        'Clipboard Clear on Lock',
+        'Clears copied credentials automatically when vault locks.',
+      ),
+      (
+        Icons.analytics_outlined,
+        'Anonymous Threat Telemetry',
+        'Always enabled — shares coarse, zero-PII threat counts only.',
+      ),
+    ];
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.cardBorder),
+      ),
+      child: Column(
+        children: [
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0) const Divider(height: 20),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(items[i].$1, color: AppColors.primary, size: 20),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        items[i].$2,
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        items[i].$3,
+                        style: const TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 12,
+                          height: 1.35,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );

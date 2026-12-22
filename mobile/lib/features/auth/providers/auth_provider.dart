@@ -217,10 +217,21 @@ class AuthProvider extends ChangeNotifier {
         return e.response?.data['error'].toString() ?? 'Server error';
       }
       if (e.type == DioExceptionType.connectionTimeout ||
-          e.type == DioExceptionType.connectionError) {
-        return 'Cannot connect to backend API server. Is it running on port 5050?';
+          e.type == DioExceptionType.sendTimeout ||
+          e.type == DioExceptionType.receiveTimeout) {
+        return 'Server took too long to respond. Please check your internet and try again.';
       }
-      return 'Network error: ${e.message}';
+      if (e.type == DioExceptionType.connectionError) {
+        return 'Cannot reach the server. Please check your internet connection.';
+      }
+      if (e.type == DioExceptionType.badCertificate) {
+        return 'Secure connection (HTTPS) failed: ${e.error ?? 'certificate error'}';
+      }
+      if (e.response?.statusCode != null) {
+        return 'Server error (HTTP ${e.response!.statusCode}). Please try again.';
+      }
+      final detail = e.message ?? e.error?.toString() ?? e.type.name;
+      return 'Network error: $detail';
     }
     return 'Google authentication failed: $e';
   }
