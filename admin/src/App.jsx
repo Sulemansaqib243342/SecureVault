@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
   ResponsiveContainer,
   BarChart,
@@ -6,8 +6,6 @@ import {
   PieChart,
   Pie,
   Cell,
-  AreaChart,
-  Area,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -38,7 +36,6 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'telemetry' | 'vault' | 'database' | 'defense'
   const [token, setToken] = useState(sessionStorage.getItem('admin_token') || '');
   const [stats, setStats] = useState(null);
-  const [timeSeries, setTimeSeries] = useState([]);
   const [threats, setThreats] = useState([]);
   const [users, setUsers] = useState([]);
   const [trustedApps, setTrustedApps] = useState([]);
@@ -58,7 +55,6 @@ export default function App() {
     setToken('');
     sessionStorage.removeItem('admin_token');
     setStats(null);
-    setTimeSeries([]);
     setThreats([]);
     setUsers([]);
   }, []);
@@ -66,7 +62,6 @@ export default function App() {
   const fetchData = useCallback(async () => {
     if (!token) {
       setStats(null);
-      setTimeSeries([]);
       setThreats([]);
       setUsers([]);
       return;
@@ -75,15 +70,14 @@ export default function App() {
     setLoading(true);
     try {
       const headers = { Authorization: `Bearer ${token}` };
-      const [resStats, resSeries, resList, resUsers, resTrusted] = await Promise.all([
+      const [resStats, resList, resUsers, resTrusted] = await Promise.all([
         fetch(`${API_BASE}/admin/stats/overview`, { headers }),
-        fetch(`${API_BASE}/admin/stats/threats`, { headers }),
         fetch(`${API_BASE}/threats?limit=50`, { headers }),
         fetch(`${API_BASE}/admin/users`, { headers }),
         fetch(`${API_BASE}/trusted-apps`),
       ]);
 
-      if ([resStats, resSeries, resList, resUsers].some((r) => r.status === 401)) {
+      if ([resStats, resList, resUsers].some((r) => r.status === 401)) {
         handleLogout();
         return;
       }
@@ -91,10 +85,6 @@ export default function App() {
       if (resStats.ok) {
         const json = await resStats.json();
         setStats(json.data);
-      }
-      if (resSeries.ok) {
-        const json = await resSeries.json();
-        setTimeSeries(json.data || []);
       }
       if (resList.ok) {
         const json = await resList.json();
@@ -251,27 +241,6 @@ export default function App() {
     { name: 'Medium', value: countMedium, color: '#0284C7' },
     { name: 'Low', value: countLow, color: '#059669' },
   ].filter((d) => d.value > 0);
-
-  const [todayKey] = useState(() => new Date().toISOString().slice(0, 10));
-
-  // Build 7-day timeline data from /admin/stats/threats aggregation
-  const timelineChartData = useMemo(() => {
-    const timelineMap = {};
-    const base = new Date(`${todayKey}T00:00:00.000Z`);
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date(base);
-      d.setUTCDate(d.getUTCDate() - i);
-      const key = d.toISOString().slice(0, 10);
-      timelineMap[key] = { day: key.slice(5), threats: 0 };
-    }
-    timeSeries.forEach((entry) => {
-      const dayKey = entry?._id?.day;
-      if (dayKey && timelineMap[dayKey]) {
-        timelineMap[dayKey].threats += entry.count || 0;
-      }
-    });
-    return Object.values(timelineMap);
-  }, [timeSeries, todayKey]);
 
   const pct = (n) => (totalThreats > 0 ? ((n / totalThreats) * 100).toFixed(1) : '0.0');
 
@@ -711,7 +680,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Recharts Telemetry Visualizations (Category, Severity, 7-Day Timeline) */}
+              {/* Recharts Telemetry Visualizations (Category & Severity) */}
               <div
                 style={{
                   display: 'grid',
@@ -767,25 +736,6 @@ export default function App() {
                         </PieChart>
                       </ResponsiveContainer>
                     )}
-                  </div>
-                </div>
-
-                {/* Chart 3: 7-Day Threat Timeline */}
-                <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '14px', padding: '22px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                    <h3 style={{ fontSize: '15px', fontWeight: 700, color: '#0F172A' }}>7-day threat timeline</h3>
-                    <span style={{ fontSize: '12px', color: '#64748B' }}>Daily signals</span>
-                  </div>
-                  <div style={{ width: '100%', height: 220 }}>
-                    <ResponsiveContainer width="100%" height="100%">
-                      <AreaChart data={timelineChartData} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#CBD5E1" />
-                        <XAxis dataKey="day" tick={{ fill: '#475569', fontSize: 11 }} />
-                        <YAxis allowDecimals={false} tick={{ fill: '#475569', fontSize: 11 }} />
-                        <Tooltip contentStyle={{ backgroundColor: '#FFFFFF', border: '1px solid #CBD5E1', color: '#0F172A' }} />
-                        <Area type="monotone" dataKey="threats" stroke="#059669" fill="rgba(16, 185, 129, 0.2)" strokeWidth={2} />
-                      </AreaChart>
-                    </ResponsiveContainer>
                   </div>
                 </div>
               </div>
